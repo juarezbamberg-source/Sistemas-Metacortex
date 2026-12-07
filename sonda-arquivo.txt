@@ -2,7 +2,7 @@
   "host": {
     "endereco": "127.0.0.1",
     "hostname": "0bda0f14e7b5",
-    "coletado_em": "2026-12-07T13:13:55Z"
+    "coletado_em": "2026-12-07T13:40:21Z"
   },
   "inventario": {
     "so": {
@@ -53,12 +53,22 @@
       {
         "porta": 2222,
         "bind": "0.0.0.0",
-        "processo": ""
+        "processo": "users:((\"sshd\",pid=3303,fd=3"
+      },
+      {
+        "porta": 2223,
+        "bind": "0.0.0.0",
+        "processo": "users:((\"sshd\",pid=3573,fd=3"
       },
       {
         "porta": 2222,
         "bind": "[::]",
-        "processo": ""
+        "processo": "users:((\"sshd\",pid=3303,fd=4"
+      },
+      {
+        "porta": 2223,
+        "bind": "[::]",
+        "processo": "users:((\"sshd\",pid=3573,fd=4"
       }
     ],
     "chaves_ssh": [
@@ -67,8 +77,8 @@
       }
     ],
     "ssh": {
-      "login_de_root": null,
-      "login_de_root_motivo": "sshd -T indisponível e a única ocorrência de PermitRootLogin está comentada no sshd_config — não é configuração efetiva"
+      "login_de_root": true,
+      "login_de_root_motivo": null
     },
     "ntp": {
       "sincronizado": null,
@@ -84,12 +94,4 @@
       "severidade": "alto"
     },
     {
-      "regra": "so.versao_minima",
-      "esperado": "22.04",
-      "encontrado": null,
-      "veredito": "nao_verificado",
-      "severidade": "alto",
-      "motivo": "dado não coletado"
-    },
-    {
-      "
+      "regra": "so.versao_mi
