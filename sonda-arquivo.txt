@@ -1,33 +1,95 @@
-# Evidência — metavm (T03)
-
-> **Leia antes de julgar os números.** As três pastas abaixo — `exec1`, `exec2` e
-> `linux-real` — foram geradas pelo `metavm.py` de **18 e 19/11/2026**. Desde então o
-> coletor mudou (três estados de serviço, verificação por `/proc`, três fontes de NTP) e
-> esses laudos **não têm** os campos `inventario.systemd`, `inventario.processos` nem
-> `inventario.ntp.motivo`. Eles continuam válidos como **histórico do contrato do laudo**
-> (11 regras, `nao_verificado` sempre com motivo, idempotência exec1×exec2) e é assim que
-> o CI os usa. A evidência do código **atual** são `docker-real/` e `docker-real-root/`,
-> de 07/12/2026.
-
-Todos os arquivos abaixo vêm de execuções reais do `metavm.py` deste repositório, no host
-alpine do parque dropbear do laboratório (`127.0.0.11:2221`) e em um endereço inexistente.
-
-| Arquivo | O que prova |
-|---|---|
-| `exec1/laudo.json` + `exec1/laudo.md` + `exec1-console.txt` | execução com desvios: **3 conforme · 3 desvio · 5 nao_verificado**, exit **1** |
-| `exec2/laudo.json` + `exec2/laudo.md` + `exec2-console.txt` | 2ª execução seguida, mesmo host: laudo **idêntico** ao exec1 exceto `coletado_em` (idempotência) |
-| `host-inalcancavel.txt` | endereço inexistente: mensagem clara, nada coletado, exit **2** |
-| `laudo.json` (raiz, de 2026-10-09) | execução anterior à correção da vaia 2 — mantida só como histórico |
-
-
-## Rodada de 2026-11-19 — Linux REAL (elimina a limitação de ambiente)
-
-[`linux-real/`](linux-real/) — auditoria contra o **nó do cluster kind** (Debian 12 de
-verdade), não contra o sandbox. Coleta via `nsenter` no PID 1 do host, e a saída passa
-pelas funções do `metavm.py` do repositório.
-
-**3 conforme · 5 desvio · 3 não verificado** — e os desvios são reais: `debian` em vez de
-`ubuntu`, swap de 2G ligado (crítico), portas `6443/10250/10256` expostas (crítico).
-
-Os 3 `nao_verificado` que restam são legítimos (authorized_keys do root vazio, `sshd -T`
-exige root, nó sem `timedatectl`) — sem dado, não se in
+{
+  "host": {
+    "endereco": "127.0.0.1",
+    "hostname": "0bda0f14e7b5",
+    "coletado_em": "2026-12-07T13:13:55Z"
+  },
+  "inventario": {
+    "so": {
+      "distribuicao": null,
+      "versao": null
+    },
+    "kernel": {
+      "versao": "6.6.87.2-microsoft-standard-WSL2"
+    },
+    "servicos": [
+      {
+        "nome": "ssh",
+        "tipo": "service",
+        "estado": "inativo"
+      },
+      {
+        "nome": "containerd",
+        "tipo": "service",
+        "estado": "inativo"
+      },
+      {
+        "nome": "node_exporter",
+        "tipo": "service",
+        "estado": "inativo"
+      },
+      {
+        "nome": "chrony",
+        "tipo": "service",
+        "estado": "inativo"
+      },
+      {
+        "nome": "proibido-telnet.socket",
+        "tipo": "socket",
+        "estado": "inativo"
+      },
+      {
+        "nome": "proibido-rpcbind.socket",
+        "tipo": "socket",
+        "estado": "inativo"
+      }
+    ],
+    "swap": {
+      "habilitado": true,
+      "tamanho": "partition",
+      "coletado": true
+    },
+    "portas_em_escuta": [
+      {
+        "porta": 2222,
+        "bind": "0.0.0.0",
+        "processo": ""
+      },
+      {
+        "porta": 2222,
+        "bind": "[::]",
+        "processo": ""
+      }
+    ],
+    "chaves_ssh": [
+      {
+        "identificacao": "desconhecida"
+      }
+    ],
+    "ssh": {
+      "login_de_root": null,
+      "login_de_root_motivo": "sshd -T indisponível e a única ocorrência de PermitRootLogin está comentada no sshd_config — não é configuração efetiva"
+    },
+    "ntp": {
+      "sincronizado": null,
+      "mecanismo": null
+    }
+  },
+  "conformidade": [
+    {
+      "regra": "so.distribuicao",
+      "esperado": "ubuntu",
+      "encontrado": null,
+      "veredito": "nao_verificado",
+      "severidade": "alto"
+    },
+    {
+      "regra": "so.versao_minima",
+      "esperado": "22.04",
+      "encontrado": null,
+      "veredito": "nao_verificado",
+      "severidade": "alto",
+      "motivo": "dado não coletado"
+    },
+    {
+      "
