@@ -82,6 +82,24 @@ coluna.
 **Interpretação:** o valor só existe se a linha começar pela diretiva. Em qualquer outro
 caso o resultado é `None`, e `None` vira `nao_verificado` **com motivo**.
 
+**O regex também foi endurecido.** Na auditoria adversarial de 07/12 apareceu um vazamento
+que a primeira correção não fechava: `re.match(r'^permitrootlogin\s+(\S+)')` aceitava
+`prohibit-password".` — aspa e ponto — e, pior, **qualquer token desconhecido virava "root
+liberado"**. Agora o valor é comparado contra a tabela real do sshd:
+
+```python
+VALORES_SSHD = {
+    "yes": True, "no": False,
+    "prohibit-password": False, "without-password": False,
+    "forced-commands-only": False,
+}
+```
+
+Se o `sshd -T` devolver algo que não está nessa lista (`"yes"`, `yes.`, `yesish`), o
+resultado é `nao_verificado` com motivo `sshd -T informou um valor não reconhecido para
+PermitRootLogin (...)`. **Nunca `desvio`, nunca `conforme`** — porque um valor que não se
+entende não autoriza veredito.
+
 **Quatro motivos distintos**, porque dizer *por que* não deu para verificar é metade do
 requisito:
 
