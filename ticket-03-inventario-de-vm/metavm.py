@@ -332,8 +332,17 @@ def conferir(inv: dict) -> list:
         conf.append(item)
     nv = "nao_verificado"
     so = inv["so"]
-    add("so.distribuicao", "ubuntu", so["distribuicao"],
-        "conforme" if so["distribuicao"] == "ubuntu" else ("desvio" if so["distribuicao"] else nv), None)
+    # ACHADO pelo gate novo do CI (07/12): quando /etc/os-release nao era lido,
+    # so.distribuicao saia nao_verificado SEM motivo — o mesmo defeito que a
+    # vaia 3 cobrou no ssh.login_de_root. regra que nao da veredito tem que
+    # dizer por que.
+    if so["distribuicao"] == "ubuntu":
+        add("so.distribuicao", "ubuntu", so["distribuicao"], "conforme", None)
+    elif so["distribuicao"]:
+        add("so.distribuicao", "ubuntu", so["distribuicao"], "desvio", None)
+    else:
+        add("so.distribuicao", "ubuntu", None, nv, None,
+            "/etc/os-release não retornou ID= (arquivo ausente, sem permissão ou formato inesperado)")
     if so["versao"]:
         add("so.versao_minima", "22.04", so["versao"], "conforme" if versao_ok(so["versao"], "22.04") else "desvio", None)
     else:
@@ -486,6 +495,15 @@ def main() -> int:
     inv = coletar_host(host)
     inv["ident"] = ssh_exec(host, "hostname")[0] or args.endereco
     inventario = interpretar(inv)
+    # guarda TAMBEM a coleta crua: sem ela o laudo nao pode ser re-interpretado
+    # (o interpretado ja perdeu a evidencia: servicos viram lista, ntp vira bool).
+    # Isso permitiu o gate do CI verificar nao_verificado sem motivo num laudo
+    # antigo e nao conseguir reproduzir o veredito.
+    inventario["coleta_crua"] = {
+        k: v for k, v in inv.items()
+        if k in ("so", "kernel", "servicos", "swap", "portas", "chaves",
+                 "sshd", "sshd_arq", "ntp_td", "ntp_chrony", "ntp_ntpq")
+    }
     laudo = laudo_json(host, inventario, inv["ident"])
     if args.saida:
         d = Path(args.saida); d.mkdir(parents=True, exist_ok=True)
