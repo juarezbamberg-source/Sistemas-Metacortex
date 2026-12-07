@@ -14,13 +14,18 @@ Correções da vaia 2 (2026-11-18):
 - ADR-05 de linguagem registrada no TRD
 """
 from __future__ import annotations
-import argparse, json, re, subprocess, sys
+import argparse, json, os, re, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-import yaml
+try:
+    import yaml
+except ImportError:
+    # pyyaml nao instalado: o CLI deste arquivo nao usa YAML (baseline e fixa em
+    # codigo). Sem isso, um host sem pyyaml morreria antes de coletar qualquer coisa.
+    yaml = None
 
 # ---------- baseline oficial (11 regras) ----------
 BASELINE = {
@@ -39,13 +44,22 @@ BASELINE = {
 
 COLETA = {
     "ident":   "hostname",
-    "so":      "cat /etc/os-release 2>/dev/null | head -2",
+    # 'head -2' cortava antes de ID= e VERSION_ID= no Ubuntu 24.04 (estao na 3a e
+    # 6a linhas do arquivo), e o check caia em nao_verificado num host saudavel.
+    # O Ubuntu 24.04 tem 14 linhas; 20 cobre com folga qualquer distro.
+    "so":      "cat /etc/os-release 2>/dev/null | head -20",
     "kernel":  "uname -r",
     "servicos": "for s in ssh containerd node_exporter chrony; do echo \"$s:$(systemctl is-active $s.service 2>/dev/null || systemctl is-active $s 2>/dev/null || echo inativo)\"; done; for p in telnet.socket rpcbind.socket; do echo \"proibido-$p:$(systemctl is-active $p 2>/dev/null || echo inativo)\"; done",
     "swap":    "swapon --show 2>/dev/null | tail -n +2 | head -1",
     "portas":  "ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null",
     "chaves":  "cat ~/.ssh/authorized_keys 2>/dev/null || echo sem-arquivo",
-    "sshd":    "sshd -T 2>/dev/null | grep -i permitrootlogin || grep -ri permitrootlogin /etc/ssh/sshd_config /etc/ssh/sshd_config.d/ 2>/dev/null | tail -1",
+    # O estado EFETIVO do sshd só sai de `sshd -T` (que já resolve Include, Match e
+    # os defaults internos). O arquivo é lido separadamente: texto de arquivo NÃO é
+    # configuração efetiva — pode ser comentário, e é o que a vaia 3 apontou.
+    "sshd":    "sshd -T 2>/dev/null | grep -i '^permitrootlogin' || true",
+    # segundo canal, só como DIAGNÓSTICO do motivo (nunca como substituto do valor):
+    # se o arquivo tem a diretiva mas ela está comentada, o motivo fica explícito.
+    "sshd_arq": "grep -rhi 'permitrootlogin' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/ 2>/dev/null || true",
     "ntp":     "timedatectl show 2>/dev/null | grep -E 'NTPSynchronized|NTPService' || timedatectl 2>/dev/null | grep -i sync",
 }
 
@@ -58,9 +72,38 @@ class Host:
     porta: int
     usuario: str
     chave: str
+    ssh_cmd: str = "auto"      # 'auto' | 'ssh' | 'dbclient' | caminho_completo
+
+def resolver_cliente(ssh_cmd: str) -> str:
+    """Escolhe o cliente SSH.
+
+    O README promete `inventario.yaml -> opcoes.ssh_cmd`, mas o codigo fixava
+    `dbclient` — num host com OpenSSH e sem dropbear a ferramenta morria com
+    'cliente ssh nao encontrado'. Com 'auto' tenta o que existir.
+    """
+    if ssh_cmd and ssh_cmd not in ("auto", "Auto"):
+        return ssh_cmd
+    for cand in ("ssh", "dbclient"):
+        if shutil.which(cand):
+            return cand
+    return "ssh"   # deixa o erro acontecer com mensagem clara
 
 def ssh_exec(host: Host, cmd: str, timeout: int = 15):
-    argv = ["dbclient", "-y", "-T", "-i", host.chave, "-p", str(host.porta), f"{host.usuario}@{host.endereco}", cmd]
+    cliente = resolver_cliente(host.ssh_cmd)
+    if cliente.endswith("dbclient"):
+        # dbclient (dropbear): -y aceita hostkey, -i chave, -p porta
+        argv = [cliente, "-y", "-T", "-i", host.chave, "-p", str(host.porta),
+                f"{host.usuario}@{host.endereco}", cmd]
+    else:
+        # OpenSSH: opcoes antes do destino; BatchMode evita prompt de senha
+        # Sem /dev/null fixo: no Windows o ssh espera NUL. O ternario tem que
+        # escolher o VALOR inteiro, nao um dos "-o".
+        nulo = "NUL" if os.name == "nt" else "/dev/null"
+        argv = [cliente, "-T", "-i", host.chave, "-p", str(host.porta),
+                "-o", "BatchMode=yes",
+                "-o", "StrictHostKeyChecking=accept-new",
+                "-o", f"UserKnownHostsFile={nulo}",
+                f"{host.usuario}@{host.endereco}", cmd]
     try:
         p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
     except FileNotFoundError:
@@ -122,12 +165,36 @@ def interpretar(inv: dict) -> dict:
         if linha.startswith(("ssh-", "ecdsa-", "sk-")):
             m = re.search(r'\s(\S+@\S+)\s*$', linha)
             chaves.append({"identificacao": m.group(1) if m else "desconhecida"})
-    sshd_txt = inv.get("sshd") or ""
-    m = re.search(r'permitrootlogin\s+(\S+)', sshd_txt, re.I)
-    root_login = None
-    if "sshd -T" in sshd_txt or (m and "sshd -T" not in sshd_txt and "rc=" not in sshd_txt):
-        if m:
-            root_login = m.group(1).lower() not in ("no", "prohibit-password", "without-password", "forced-commands-only")
+    # ---- ssh.login_de_root: só o valor EFETIVO conta ----
+    # `sshd -T` devolve a configuração resolvida. Um usuário sem sudo não consegue
+    # rodá-lo (ele precisa ler a hostkey), e nesse caso o check fica nao_verificado
+    # COM MOTIVO. O texto do sshd_config NUNCA vira valor: ele pode estar comentado,
+    # e ler "# the setting of "PermitRootLogin prohibit-password"." como diretiva
+    # era exatamente o falso desvio da vaia 3.
+    sshd_txt = (inv.get("sshd") or "").strip()
+    root_login, root_motivo = None, None
+    m = None
+    for linha in sshd_txt.splitlines():
+        mm = re.match(r'^permitrootlogin\s+(\S+)', linha.strip(), re.I)
+        if mm:
+            m = mm
+            break
+    if m:
+        root_login = m.group(1).lower() not in ("no", "prohibit-password", "without-password", "forced-commands-only")
+    else:
+        arq = (inv.get("sshd_arq") or "").strip()
+        efetivas = [l for l in arq.splitlines() if l.strip() and not l.strip().startswith("#")]
+        comentadas = [l for l in arq.splitlines() if l.strip().startswith("#")]
+        if not sshd_txt and not arq:
+            root_motivo = "sshd -T indisponível e sshd_config ilegível (usuário sem privilégio para ler a config efetiva)"
+        elif not sshd_txt and efetivas:
+            # diretiva escrita mas não confirmada: pode estar em bloco Match, ou o
+            # sshd -T falhou por falta de privilégio — não é valor efetivo.
+            root_motivo = "sshd -T indisponível; a diretiva existe no arquivo mas não foi possível confirmar o valor efetivo (exige privilégio)"
+        elif not sshd_txt and comentadas:
+            root_motivo = "sshd -T indisponível e a única ocorrência de PermitRootLogin está comentada no sshd_config — não é configuração efetiva"
+        else:
+            root_motivo = "sshd -T não informou PermitRootLogin e o sshd_config não define a diretiva"
     ntp_txt = inv.get("ntp") or ""
     ntp_sync = None
     m = re.search(r'NTPSynchronized=(\S+)', ntp_txt) or re.search(r'synchronized:\s*(\S+)', ntp_txt, re.I)
@@ -140,7 +207,7 @@ def interpretar(inv: dict) -> dict:
         "swap": {"habilitado": swap_hab, "tamanho": swap_tam, "coletado": swap_coletado},
         "portas_em_escuta": portas,
         "chaves_ssh": chaves,
-        "ssh": {"login_de_root": root_login},
+        "ssh": {"login_de_root": root_login, "login_de_root_motivo": root_motivo},
         "ntp": {"sincronizado": ntp_sync, "mecanismo": "systemd-timesyncd" if ntp_sync else None},
     }
 
@@ -191,7 +258,8 @@ def conferir(inv: dict) -> list:
      if ids else add("chaves_ssh.emitidas_por", "metacortex-platform", None, nv, None, "authorized_keys vazio ou inacessível"))
     rl = inv["ssh"]["login_de_root"]
     if rl is None:
-        add("ssh.login_de_root", False, None, nv, None, "exige privilégio que o usuário da coleta não tem")
+        add("ssh.login_de_root", False, None, nv, None,
+            inv["ssh"].get("login_de_root_motivo") or "configuração efetiva do sshd não obtida")
     else:
         add("ssh.login_de_root", False, rl, "desvio" if rl else "conforme", None)
     ntp = inv["ntp"]["sincronizado"]
@@ -240,13 +308,16 @@ def main() -> int:
     ap.add_argument("--usuario", default="ethos")
     ap.add_argument("--chave", required=True)
     ap.add_argument("--nome", default=None)
+    ap.add_argument("--ssh-cmd", default="auto",
+                    help="cliente SSH: auto (padrão) | ssh | dbclient | caminho completo")
     ap.add_argument("--saida", default=None, help="diretório para laudo .json e .md")
     args = ap.parse_args()
     chave = Path(args.chave)
     if not chave.exists():
         print(f"erro de uso: chave não encontrada: {chave}", file=sys.stderr)
         return 2
-    host = Host(args.nome or args.endereco, args.endereco, args.porta, args.usuario, str(chave))
+    host = Host(args.nome or args.endereco, args.endereco, args.porta, args.usuario,
+                str(chave), args.ssh_cmd)
     _, motivo = ssh_exec(host, "true", timeout=10)
     if motivo:
         print(f"host inalcançável ({args.endereco}:{args.porta}): {motivo}", file=sys.stderr)

@@ -1,0 +1,19 @@
+EXECUCAO REAL: Docker ubuntu:24.04 na maquina do Juarez, 2026-12-07 13:13 UTC
+Ambiente: OpenSSH_9.6p1 Ubuntu-3ubuntu13.20 | ethos uid=1001 | sudo: command not found
+
+{
+  "regra": "ssh.login_de_root",
+  "esperado": false,
+  "encontrado": null,
+  "veredito": "nao_verificado",
+  "severidade": "alto",
+  "motivo": "sshd -T indisponível e a única ocorrência de PermitRootLogin está comentada no sshd_config — não é configuração efetiva"
+}
+
+resumo: {"conforme": 3, "desvio": 4, "nao_verificado": 4, "por_severidade": {"critico": 3, "alto": 1, "medio": 0}}
+
+BUG NOVO revelado por esta execucao:
+  comando antigo: cat /etc/os-release | head -2
+  no Ubuntu 24.04, ID= esta na 6a linha e VERSION_ID= na 3a -> parser recebia (None,None)
+  resultado falso: so.distribuicao = nao_verificado num host saudavel
+  corrigido para: head -20  -> ('ubuntu','24.04') -> conforme
