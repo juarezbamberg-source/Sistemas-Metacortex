@@ -1,0 +1,27 @@
+EXECUCAO REAL: parque dropbear do laboratorio, 2026-12-07 22:15 UTC
+Codigo: HEAD 932b12a (todas as correcoes da vaia 3 + ausencia comprovada)
+Host: 127.0.0.1:2221, usuario ethos uid=1000, Alpine, sem systemd
+
+resumo: {"conforme": 2, "desvio": 4, "nao_verificado": 5,
+         "por_severidade": {"critico": 1, "alto": 3, "medio": 0}}
+
+Por que esta pasta existe
+-------------------------
+As pastas docker-real/ e docker-real-root/ foram gravadas em 13:13 e 13:40 UTC
+de 07/12 por um metavm.py INTERMEDIARIO: o inventario gravado nao tem os campos
+`systemd`, `processos` nem `chaves_legivel`, que o codigo do commit b135dcc
+(11:41 daquele dia) ja emitia. Re-interpretar aqueles laudos com o codigo atual
+produz 12 vereditos diferentes — ou seja, eles NAO sao idempotentes.
+
+Esta pasta e' a evidencia que bate com o codigo publicado:
+re-interpretar laudo.json com o metavm.py de hoje da ZERO divergencias.
+
+O que ela prova
+---------------
+- `ssh.login_de_root` -> nao_verificado COM motivo: no parque o sshd_config e'
+  ilegivel pelo usuario sem privilegio. Nao vira `desvio` (o falso positivo da
+  vaia 3) nem `conforme` inventado.
+- `portas_em_escuta.somente_rede_interna` -> nao_verificado: o parque minimo nao
+  tem `ss` nem `netstat`. Antes da correcao de 932b12a esta regra dizia
+  `conforme` sem ter olhado.
+- `servicos.proibidos` -> conforme COM motivo declarando o metodo (/proc).

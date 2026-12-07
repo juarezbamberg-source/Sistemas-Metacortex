@@ -1,13 +1,21 @@
 # Evidência — metavm (T03)
 
-> **Leia antes de julgar os números.** As três pastas abaixo — `exec1`, `exec2` e
-> `linux-real` — foram geradas pelo `metavm.py` de **18 e 19/11/2026**. Desde então o
-> coletor mudou (três estados de serviço, verificação por `/proc`, três fontes de NTP) e
-> esses laudos **não têm** os campos `inventario.systemd`, `inventario.processos` nem
-> `inventario.ntp.motivo`. Eles continuam válidos como **histórico do contrato do laudo**
-> (11 regras, `nao_verificado` sempre com motivo, idempotência exec1×exec2) e é assim que
-> o CI os usa. A evidência do código **atual** são `docker-real/` e `docker-real-root/`,
-> de 07/12/2026.
+> **Leia antes de julgar os números — quais laudos batem com o código de hoje.**
+>
+> **`parque-1207/` é a única evidência gerada pelo código publicado.** Rodada em
+> 07/12 às 22:15 UTC contra o parque dropbear, com o HEAD `932b12a`. Re-interpretar o
+> `laudo.json` dela com o `metavm.py` de hoje dá **zero divergências**.
+>
+> As pastas `exec1`, `exec2` e `linux-real` são de **18 e 19/11/2026**, anteriores a três
+> mudanças do coletor (três estados de serviço, veredito por `/proc`, três fontes de NTP).
+> Valem como **histórico do contrato do laudo** (11 regras, `nao_verificado` com motivo,
+> idempotência exec1×exec2) — é assim que o CI as usa.
+>
+> `docker-real/` e `docker-real-root/` (07/12, 13:13 e 13:40 UTC) foram gravadas por uma
+> versão **intermediária** do `metavm.py`: o inventário delas não tem `systemd`,
+> `processos` nem `chaves_legivel`, campos que o commit `b135dcc` (11:41 do mesmo dia) já
+> emitia. **Re-interpretadas com o código atual, divergem em 12 vereditos.** Ficam como
+> registro da reprodução do cenário da banca, mas não como evidência do código publicado.
 
 Todos os arquivos abaixo vêm de execuções reais do `metavm.py` deste repositório, no host
 alpine do parque dropbear do laboratório (`127.0.0.11:2221`) e em um endereço inexistente.
@@ -17,6 +25,7 @@ alpine do parque dropbear do laboratório (`127.0.0.11:2221`) e em um endereço 
 | `exec1/laudo.json` + `exec1/laudo.md` + `exec1-console.txt` | execução com desvios: **3 conforme · 3 desvio · 5 nao_verificado**, exit **1** |
 | `exec2/laudo.json` + `exec2/laudo.md` + `exec2-console.txt` | 2ª execução seguida, mesmo host: laudo **idêntico** ao exec1 exceto `coletado_em` (idempotência) |
 | `host-inalcancavel.txt` | endereço inexistente: mensagem clara, nada coletado, exit **2** |
+| `parque-1207/` | **código atual (932b12a)**: 2 conforme · 4 desvio · 5 nao_verificado, re-interpretação sem divergência |
 | `laudo.json` (raiz, de 2026-10-09) | execução anterior à correção da vaia 2 — mantida só como histórico |
 
 
@@ -64,9 +73,9 @@ O ideal, registrado no relatório, é rodar a mesma CLI contra um host Linux rea
 
 ---
 
-## Rodada de 2026-12-07 — vaia 3: `ssh.login_de_root` e configuração efetiva
+## Rodada de 2026-12-07 13:13 — vaia 3: `ssh.login_de_root` e configuração efetiva
 
-[`docker-real/`](docker-real/) — execução em container **`ubuntu:24.04`** oficial, com
+[`docker-real/`](docker-real/) — execução em container **`ubuntu:24.04`** oficial (feita por uma versão intermediária do `metavm.py`; ver o aviso no topo), com
 OpenSSH instalado pelo `apt` e usuário **sem sudo** (`sudo: command not found`, uid 1001).
 É o cenário que a banca descreveu, reproduzido ponta a ponta.
 

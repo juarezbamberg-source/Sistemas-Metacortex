@@ -1,0 +1,171 @@
+{
+  "host": {
+    "endereco": "127.0.0.1",
+    "hostname": "picoclaw-03ec9e20-7bd5fc8dcb-zrpc9",
+    "coletado_em": "2026-12-07T22:15:11Z"
+  },
+  "inventario": {
+    "so": {
+      "distribuicao": "alpine",
+      "versao": "3.24.3"
+    },
+    "kernel": {
+      "versao": "6.12.113"
+    },
+    "servicos": [],
+    "systemd": {
+      "presente": false
+    },
+    "processos": {
+      "sshd": false,
+      "ssh": false,
+      "containerd": false,
+      "node_exporter": false,
+      "chronyd": false,
+      "chrony": false,
+      "ntpd": false,
+      "telnetd": false,
+      "in.telnetd": false,
+      "rpcbind": false
+    },
+    "swap": {
+      "habilitado": false,
+      "tamanho": null,
+      "coletado": false
+    },
+    "portas_em_escuta": [],
+    "chaves_ssh": [
+      {
+        "identificacao": "ethos@picoclaw-03ec9e20-5d5f656677-94qr5"
+      }
+    ],
+    "chaves_legivel": true,
+    "ssh": {
+      "login_de_root": null,
+      "login_de_root_motivo": "sshd -T indisponível e sshd_config ilegível (usuário sem privilégio para ler a config efetiva)"
+    },
+    "ntp": {
+      "sincronizado": null,
+      "mecanismo": null,
+      "motivo": "estado de sincronização NTP não determinável: timedatectl presente mas inoperante (host sem systemd); chronyc ausente; ntpq ausente"
+    },
+    "coleta_crua": {
+      "so": "NAME=\"Alpine Linux\"\nID=alpine\nVERSION_ID=3.24.3\nPRETTY_NAME=\"Alpine Linux v3.24\"\nHOME_URL=\"https://alpinelinux.org/\"\nBUG_REPORT_URL=\"https://gitlab.alpinelinux.org/alpine/aports/-/issues\"",
+      "kernel": "6.12.113",
+      "servicos": "systemd:ausente\nproc:sshd:0\nproc:ssh:0\nproc:containerd:0\nproc:node_exporter:0\nproc:chronyd:0\nproc:chrony:0\nproc:ntpd:0\nproc:telnetd:0\nproc:in.telnetd:0\nproc:rpcbind:0",
+      "swap": null,
+      "portas": "Active Internet connections (only servers)\nProto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name    \ntcp        0      0 127.0.0.1:6060          0.0.0.0:*               LISTEN      -\ntcp        0      0 127.0.0.1:2221          0.0.0.0:*               LISTEN      2348/dropbear\ntcp        0      0 :::3001                 :::*                    LISTEN      -\ntcp        0      0 :::3000                 :::*                    LISTEN      -",
+      "chaves": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINpkOAqhIo/t1rJ/l3C7CBtKrmtvnFuNSedseBcNXZHP ethos@picoclaw-03ec9e20-5d5f656677-94qr5",
+      "sshd": null,
+      "sshd_arq": null,
+      "ntp_td": "td:sem-systemd",
+      "ntp_chrony": "chrony:ausente",
+      "ntp_ntpq": "ntpq:ausente"
+    }
+  },
+  "conformidade": [
+    {
+      "regra": "so.distribuicao",
+      "esperado": "ubuntu",
+      "encontrado": "alpine",
+      "veredito": "desvio",
+      "severidade": "alto"
+    },
+    {
+      "regra": "so.versao_minima",
+      "esperado": "22.04",
+      "encontrado": "3.24.3",
+      "veredito": "desvio",
+      "severidade": "alto"
+    },
+    {
+      "regra": "kernel.versao_minima",
+      "esperado": "6.5",
+      "encontrado": "6.12.113",
+      "veredito": "conforme",
+      "severidade": "medio"
+    },
+    {
+      "regra": "servicos.ativos",
+      "esperado": [
+        "ssh",
+        "containerd",
+        "node_exporter",
+        "chrony"
+      ],
+      "encontrado": [],
+      "veredito": "desvio",
+      "severidade": "alto",
+      "motivo": "host sem systemd: veredito por processo em /proc, não por systemctl"
+    },
+    {
+      "regra": "servicos.proibidos",
+      "esperado": "nenhum ativo",
+      "encontrado": [],
+      "veredito": "conforme",
+      "severidade": "alto",
+      "motivo": "host sem systemd: veredito por processo em /proc, não por systemctl"
+    },
+    {
+      "regra": "swap.habilitado",
+      "esperado": false,
+      "encontrado": null,
+      "veredito": "nao_verificado",
+      "severidade": "critico",
+      "motivo": "swapon não retornou dados neste host"
+    },
+    {
+      "regra": "portas_em_escuta.publicas_permitidas",
+      "esperado": [
+        22
+      ],
+      "encontrado": null,
+      "veredito": "nao_verificado",
+      "severidade": "critico",
+      "motivo": "ss/netstat não retornaram dados"
+    },
+    {
+      "regra": "portas_em_escuta.somente_rede_interna",
+      "esperado": "[9100] só na rede interna",
+      "encontrado": null,
+      "veredito": "nao_verificado",
+      "severidade": "critico",
+      "motivo": "ss/netstat não retornaram dados — não há como afirmar onde as portas escutam"
+    },
+    {
+      "regra": "chaves_ssh.emitidas_por",
+      "esperado": "metacortex-platform",
+      "encontrado": [
+        "ethos@picoclaw-03ec9e20-5d5f656677-94qr5"
+      ],
+      "veredito": "desvio",
+      "severidade": "critico"
+    },
+    {
+      "regra": "ssh.login_de_root",
+      "esperado": false,
+      "encontrado": null,
+      "veredito": "nao_verificado",
+      "severidade": "alto",
+      "motivo": "sshd -T indisponível e sshd_config ilegível (usuário sem privilégio para ler a config efetiva)"
+    },
+    {
+      "regra": "ntp.sincronizado",
+      "esperado": true,
+      "encontrado": null,
+      "veredito": "nao_verificado",
+      "severidade": "medio",
+      "motivo": "estado de sincronização NTP não determinável: timedatectl presente mas inoperante (host sem systemd); chronyc ausente; ntpq ausente"
+    }
+  ],
+  "resumo": {
+    "conforme": 2,
+    "desvio": 4,
+    "nao_verificado": 5,
+    "por_severidade": {
+      "critico": 1,
+      "alto": 3,
+      "medio": 0
+    }
+  }
+}
