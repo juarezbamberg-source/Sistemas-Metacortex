@@ -30,8 +30,21 @@ O workflow `validar-yamls.yml` roda em todo push que toque `.yaml/.yml/.py/.js` 
 | Job | Verifica |
 |---|---|
 | `manifests` | kubeconform `-strict` nos 10 arquivos (25 recursos), regras da casa em kube-news e fake-shop, e o **teste negativo** (o manifesto barrado tem de reprovar) |
-| `ferramentas` | metavm carrega, o baseline tem as **11 regras** do enunciado, os dois laudos versionados respeitam o contrato (`veredito` válido, `encontrado` nunca com texto de veredito, todo `nao_verificado` com motivo) e **exec1 ≡ exec2** (idempotência) |
+| `ferramentas` | **executa os testes** de `ticket-03-inventario-de-vm/tests/` (vaia 3, serviços/NTP, zumbi, cliente SSH, armadilha `ssh`/`sshd`, auditoria adversarial), verifica o contrato de **todos os laudos versionados** (`veredito` válido, `encontrado` nunca com texto de veredito, todo `nao_verificado` com motivo), a **idempotência** exec1 ≡ exec2 e um **gate de regressão** com as 5 correções cobradas pela banca |
 | `painel` | sintaxe do `servidor.js`, `npm run verificar-leitura` (nenhuma chamada de escrita) e o contrato das capturas (cada cenário com o código de erro certo; os 3 overviews com pods) |
+
+## O que o CI cobra depois das devolutivas da banca
+
+O job `ferramentas` tem um gate que **falha** se alguém reintroduzir qualquer um dos
+defeitos devolvidos pela banca:
+
+| Defeito devolvido | O gate verifica |
+|---|---|
+| Comentário do `sshd_config` lido como diretiva | texto de arquivo **não pode** virar valor de `ssh.login_de_root` |
+| Valor desconhecido do `sshd -T` virando veredito | só os tokens reais (`yes`/`no`/`prohibit-password`/`without-password`/`forced-commands-only`) decidem |
+| `servicos.proibidos` = `conforme` sem ter olhado | sem base de coleta, o veredito **não** pode ser `conforme` |
+| Zumbi contando como serviço | o coletor tem que filtrar o estado em `/proc/<pid>/stat` |
+| Cliente `ssh` contando como servidor | `comm='ssh'` sozinho não vira serviço ativo |
 
 ## O que está provado com execução real
 
