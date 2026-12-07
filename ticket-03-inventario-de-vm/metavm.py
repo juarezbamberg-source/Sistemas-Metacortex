@@ -355,10 +355,23 @@ def conferir(inv: dict) -> list:
     elif inv.get("systemd", {}).get("presente") is False and proc:
         # Sem systemd: o que da para afirmar e' o PROCESSO, nao o servico.
         # Servico parado e servico nao-consultavel deixam de ser a mesma coisa.
+        #
+        # ARMADILHA (vista no laudo real do t03, 07/12): /proc/<pid>/comm mostra
+        # o nome do BINARIO. O sshd em modo sessao chama-se "sshd", mas o CLIENTE
+        # ssh (e o `ssh -V`) tambem expoe comm="ssh" — e o conjunto PROC_DE tinha
+        # "ssh" como alias do servidor, o que fazia o cliente passar por servidor.
+        # Prova de conexao: so 'sshd' conta; 'ssh' sozinho nao prova servidor.
         vivos = [s for s in ESPERADOS if any(proc.get(p) for p in PROC_DE.get(s, []))]
         faltando = [s for s in ESPERADOS if s not in vivos]
-        add("servicos.ativos", ESPERADOS, vivos, "desvio" if faltando else "conforme", None,
-            "host sem systemd: veredito por processo em /proc, não por systemctl")
+        nota = "host sem systemd: veredito por processo em /proc, não por systemctl"
+        so_cliente = proc.get("ssh") and not proc.get("sshd")
+        if so_cliente and "ssh" in vivos:
+            # cliente ssh vivo, servidor nao: nao pode concluir que o serviço roda
+            vivos = [s for s in vivos if s != "ssh"]
+            faltando = [s for s in ESPERADOS if s not in vivos]
+            nota = ("host sem systemd e processo 'ssh' sem 'sshd': o binario ssh pode ser "
+                    "cliente, nao servidor — não conta como serviço ativo")
+        add("servicos.ativos", ESPERADOS, vivos, "desvio" if faltando else "conforme", None, nota)
         proib_rodando = [s for s in PROIBIDOS if any(proc.get(p) for p in PROC_PROIBIDO.get(s, []))]
         add("servicos.proibidos", "nenhum ativo", proib_rodando,
             "desvio" if proib_rodando else "conforme", None,
