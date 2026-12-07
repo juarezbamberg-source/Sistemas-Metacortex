@@ -52,3 +52,70 @@ O parque é de dropbear estático sobre o kernel do próprio sandbox — não s�
 Isso não muda os vereditos de software (distro, kernel, portas, chaves, swap), mas explica os
 `nao_verificado` de `systemctl`, `timedatectl` e `ss`: o ambiente mínimo não tem esses serviços.
 O ideal, registrado no relatório, é rodar a mesma CLI contra um host Linux real do parque.
+
+---
+
+## Rodada de 2026-12-07 — vaia 3: `ssh.login_de_root` e configuração efetiva
+
+[`docker-real/`](docker-real/) — execução em container **`ubuntu:24.04`** oficial, com
+OpenSSH instalado pelo `apt` e usuário **sem sudo** (`sudo: command not found`, uid 1001).
+É o cenário que a banca descreveu, reproduzido ponta a ponta.
+
+**Resultado do check devolvido:**
+
+```json
+{
+  "regra": "ssh.login_de_root",
+  "esperado": false,
+  "encontrado": null,
+  "veredito": "nao_verificado",
+  "severidade": "alto",
+  "motivo": "sshd -T indisponível e a única ocorrência de PermitRootLogin está comentada no sshd_config — não é configuração efetiva"
+}
+```
+
+Antes da correção este check saía `desvio` — falso positivo. O laudo completo está em
+[`docker-real/laudo-ethos.json`](docker-real/laudo-ethos.json) e o resumo em
+[`docker-real/RESUMO.txt`](docker-real/RESUMO.txt).
+
+### A causa tinha dois defeitos empilhados
+
+1. `sshd -T || grep arquivo | tail -1` — quando o `sshd -T` falha (precisa da hostkey, logo
+   falha sem privilégio), o `||` cai no arquivo, e o `tail -1` pega um **comentário**. No
+   `sshd_config` padrão do Ubuntu 24.04 a **linha 102** é
+   `# the setting of "PermitRootLogin prohibit-password".`, e é a última ocorrência.
+2. O regex `permitrootlogin\s+(\S+)` capturava `prohibit-password".` — **com aspa e ponto**.
+   Fora da lista de valores seguros, virava `True` e o veredito saía `desvio`.
+
+### O que mudou
+
+- A configuração efetiva só vem de `sshd -T`. O arquivo é lido por comando separado e serve
+  **apenas para redigir o motivo** — nunca como valor.
+- Sem `sshd -T`, o resultado é `nao_verificado` com **quatro motivos distintos** (arquivo
+  ilegível / diretiva comentada / diretiva existe mas não confirmada / diretiva ausente).
+- `encontrado` fica `null`; o texto lido nunca entra nele.
+- Teste automatizado: `tests/test_vaia3.py` — 8 casos, incluindo o da banca.
+
+### Dois bugs que esta rodada revelou
+
+| Bug | Efeito | Correção |
+|---|---|---|
+| `cat /etc/os-release \| head -2` | no Ubuntu 24.04 o `ID=` está na 6ª linha e o `VERSION_ID` na 3ª → `(None, None)` → `so.distribuicao` dava `nao_verificado` em host saudável | `head -20` |
+| cliente SSH fixo em `dbclient` | contradizia o README (`opcoes.ssh_cmd`); morria em host só com OpenSSH | `--ssh-cmd ssh\|dbclient\|auto` + `resolver_cliente()` |
+
+O primeiro é o **mesmo tipo de defeito** da vaia 3 — um `nao_verificado` falso —, agora numa
+regra de sistema operacional.
+
+### Duas armadilhas de ambiente, registradas
+
+1. `sshd` em container sem systemd exige `mkdir -p /run/sshd`; sem isso:
+   `Missing privilege separation directory: /run/sshd`.
+2. Chave gerada por `dropbearkey` **não serve para o OpenSSH** (`Load key: error in
+   libcrypto`) — o formato é binário do dropbear. Usar `ssh-keygen`.
+
+### Limitação desta rodada
+
+O teste como `root` não completou: o sshd foi iniciado com `PermitRootLogin=no` no roteiro,
+então a conexão como root foi recusada. O caminho de **sucesso** do `sshd -T` está coberto
+pelos 8 testes automatizados e pela saída real do binário oficial do Ubuntu 24.04
+(`permitrootlogin without-password`), mas não por um laudo completo como root.
