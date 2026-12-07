@@ -91,7 +91,8 @@ COLETA = {
     # NTP: tres fontes independentes, cada uma com sua marca. Num container sem
     # systemd o `timedatectl` nao existe e o coletor antigo voltava vazio — sem
     # dizer se era "nao sincronizado" ou "nao da para saber". Agora sai a marca.
-    "ntp_td":  ('if [ -d /run/systemd/system ] && command -v timedatectl >/dev/null 2>&1; then '
+    "ntp_td":  ('if [ ! -d /run/systemd/system ]; then echo "td:sem-systemd"; '
+                'elif command -v timedatectl >/dev/null 2>&1; then '
                 'timedatectl show 2>/dev/null | grep -E "^(NTPSynchronized|NTPService)=" || echo "td:sem-dado"; '
                 'else echo "td:ausente"; fi'),
     "ntp_chrony": ('if command -v chronyc >/dev/null 2>&1; then '
@@ -287,8 +288,10 @@ def interpretar(inv: dict) -> dict:
         ntp_mec = "ntpd"
     else:
         vistos = []
-        if "ausente" in td:
-            vistos.append("timedatectl ausente (host sem systemd)")
+        if "sem-systemd" in td:
+            vistos.append("timedatectl presente mas inoperante (host sem systemd)")
+        elif "ausente" in td:
+            vistos.append("timedatectl ausente")
         elif td:
             vistos.append("timedatectl sem NTPSynchronized")
         vistos.append("chronyc ausente" if "ausente" in ch else "chronyc sem dados de rastreio")
