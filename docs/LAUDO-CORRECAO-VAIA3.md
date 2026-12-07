@@ -331,3 +331,165 @@ Três armadilhas que custaram rodadas e ficam registradas:
 
 *Laudo de correção da vaia 3. Execuções reais, artefatos versionados em
 `ticket-03-inventario-de-vm/evidencia/`.*
+
+---
+
+# Anexo — correção de `servicos.*` e `ntp.sincronizado` (07/12/2026)
+
+Pedido: "vamos trabalhar para corrigir systemctl e timedatectl". A investigação
+achou **três defeitos**, e o mais grave não era o relatado.
+
+## Defeito 1 — `inativo` inventado (o relatado)
+
+```sh
+systemctl is-active $s.service || systemctl is-active $s || echo inativo
+```
+
+Num host **sem systemd** (container), os dois `systemctl` falham e o `||` grava
+`inativo`. Resultado: **serviço realmente parado** e **serviço que não dá para
+consultar** viravam o mesmo texto. O laudo dizia `desvio` em `servicos.ativos`
+sem ter olhado nada.
+
+## Defeito 2 — `conforme` falso em `servicos.proibidos` (mais grave)
+
+Consequência direta do anterior: se o systemctl não responde, o coletor grava
+`inativo` para `telnet.socket` e `rpcbind.socket`. O check lê "não está ativo" e
+responde **`conforme`**.
+
+Num container em que o `telnetd` estava **rodando de verdade**, o metavm antigo
+deu `conforme`. Prova:
+
+```
+servicos.proibidos
+  ANTES: conforme  encontrado=[]        <-- TELNET RODANDO E PASSOU
+  AGORA: desvio    encontrado=['telnet.socket']
+```
+
+É o pior tipo de erro num inventário de conformidade: **aprovar um host por não
+ter conseguido olhar**.
+
+## Defeito 3 — o `||` duplicava linhas
+
+`systemctl is-active` responde `inactive` **e retorna exit 3**. O `||` dispara:
+
+```
+ssh:inactive
+inactive
+inativo
+```
+
+Três linhas onde devia haver uma. O parser antigo pegava a primeira, mas o
+formato já estava corrompido — e `is-active` de um serviço inexistente responde
+`unknown`, que também virava texto solto.
+
+## Defeito 4 — NTP sem saber a origem
+
+```sh
+timedatectl ... || timedatectl ... | grep -i sync
+```
+
+Sem `timedatectl`, a saída era vazia e o check caía em `nao_verificado` com
+motivo genérico `"dado não coletado"` — sem dizer **o que** faltou. E o campo
+`mecanismo` era atribuído a `systemd-timesyncd` por adivinhação.
+
+---
+
+## A correção
+
+**Serviços — três caminhos explícitos:**
+
+| Situação | Fonte | Veredito |
+|---|---|---|
+| systemd presente | `systemctl is-active` | `active`/`inactive` reais; `unknown` → `nao_verificado` naquele serviço |
+| systemd ausente, `/proc` legível | `/proc/<pid>/comm` | veredito **por processo**, com motivo declarando o método |
+| `systemd:ausente` sem mais nada | — | `nao_verificado` com motivo |
+
+Os estados agora são **três**, não dois: `active`, `inactive` e `desconhecido`.
+`desconhecido` nunca conta como ativo nem como parado.
+
+**A verificação por processo usa `/proc/<pid>/comm`, não `pgrep`.** Motivo
+concreto: neste container o `pgrep` é **BusyBox**, que não reconhece `-x` e
+**não acha o PID 1** — `pgrep -x tini` voltava vazio com o `tini` vivo. Ler
+`/proc/*/comm` é do kernel, funciona em qualquer Linux e é imune a esse tipo de
+diferença entre implementações.
+
+**Prova de que o detector enxerga processo real** (`work/provar_deteccao_real.py`):
+
+```
+ANTES          sshd: 0 | telnetd: 0
+DURANTE        sshd: 1 | telnetd: 1     <- dois processos rodando
+vereditos      servicos.ativos   desvio  ['ssh']
+               servicos.proibidos desvio ['telnet.socket']
+DEPOIS         sshd: 0 | telnetd: 0     <- processos encerrados
+```
+
+**NTP — três fontes independentes:**
+
+| Fonte | Como lê | `mecanismo` |
+|---|---|---|
+| `timedatectl show` | `NTPSynchronized=yes/no` | `systemd-timesyncd` |
+| `chronyc tracking` | `Leap status: Normal` | `chrony` |
+| `ntpq -p` | linha com `*` ou `+` | `ntpd` |
+
+Nenhuma disponível → `nao_verificado` com motivo que **nomeia cada fonte** e diz
+o que aconteceu com ela:
+
+```
+estado de sincronização NTP não determinável: timedatectl ausente (host sem
+systemd); chronyc ausente; ntpq ausente
+```
+
+## Prova no ambiente real
+
+Executado neste sandbox, que é um container **sem systemd** — o mesmo caso do
+container do Juarez. O `COLETA` do arquivo publicado foi executado de verdade,
+via subprocess, e o resultado passou pelo interpretador:
+
+```
+--- servicos (exit 0) ---
+systemd:ausente
+proc:sshd:0
+proc:ssh:0
+...
+
+servicos.ativos      desvio          encontrado=[]
+                     motivo=host sem systemd: veredito por processo em /proc, não por systemctl
+servicos.proibidos   conforme        encontrado=[]
+                     motivo=host sem systemd: veredito por processo em /proc, não por systemctl
+ntp.sincronizado     nao_verificado  encontrado=None
+                     motivo=estado de sincronização NTP não determinável: timedatectl ausente ...
+```
+
+Aqui não há `sshd` rodando, então `servicos.ativos: desvio` **está correto** — é
+um host sem SSH. O que mudou é que o veredito agora vem de uma observação real e
+declara o método, em vez de vir de um `inativo` inventado.
+
+## Testes
+
+`tests/test_servicos_ntp.py` — 12 casos:
+
+```
+OK  host COM systemd, tudo ativo: conforme (caso feliz)
+OK  host COM systemd, ssh inactive: desvio REAL
+OK  host COM systemd, telnet.socket active: desvio em proibidos
+OK  host SEM systemd, sshd em /proc: veredito por processo, com motivo
+OK  host SEM systemd, telnetd em /proc: NAO pode dar conforme
+OK  host SEM systemd e nada visivel no /proc: desvio (olhou e nao ha processo)
+OK  host SEM systemd e /proc ilegivel: nao_verificado (nao olhou)
+OK  coleta vazia: nao_verificado
+OK  NTP dessincronizado: desvio com a fonte no motivo
+OK  sem systemd mas chrony sincronizado: conforme
+OK  sem systemd e chrony dessincronizado: desvio
+OK  systemctl responde 'unknown': nao conta como ativo
+```
+
+O caso feliz está lá de propósito: a correção não podia transformar host saudável
+em `nao_verificado`.
+
+## Compatibilidade
+
+`inventario.servicos` mudou de formato? **Não** — continua lista de
+`{nome, tipo, estado}`. Foram acrescentados `inventario.systemd.presente`,
+`inventario.processos` e `inventario.ntp.motivo`. O contrato do laudo
+(`host`/`inventario`/`conformidade`/`resumo`) está igual, e as outras regras não
+foram tocadas.
