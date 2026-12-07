@@ -4,8 +4,10 @@
 Reproduz o cenario exato relatado pela banca: Ubuntu 24.04, usuario sem sudo,
 `sshd -T` falha e o arquivo tem a diretiva COMENTADA.
 """
-import sys
-sys.path.insert(0, "/home/ethos/.assistant/workspace/work/metacortex")
+import sys, os
+# importa o metavm do MESMO diretorio deste teste (o do clone/checkout),
+# nao de um caminho absoluto de outra maquina.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import metavm
 
 # O comentario literal do relatorio da banca
@@ -46,6 +48,21 @@ CASOS = [
 
     ("sshd -T funcionou sem a chave (usa o default interno do sshd)",
      "port 22\npasswordauthentication yes", "", "nao_verificado", "não define a diretiva"),
+
+    # Achados na auditoria adversarial de 07/12: `\S+` aceitava aspa e ponto e
+    # qualquer token desconhecido virava "root liberado". Agora o token e
+    # restrito aos valores reais do sshd, e o resto vira motivo explicito.
+    ('sshd -T devolveu valor entre aspas: nao pode virar valor',
+     'permitrootlogin "yes"', "", "nao_verificado", "não reconhecido"),
+
+    ("sshd -T devolveu valor com ponto: nao pode virar valor",
+     "permitrootlogin yes.", "", "nao_verificado", "não reconhecido"),
+
+    ('sshd -T devolveu prosa do relatorio (aspa e ponto juntos)',
+     'permitrootlogin prohibit-password".', "", "nao_verificado", "não reconhecido"),
+
+    ("sshd -T devolveu valor desconhecido: nao pode virar valor",
+     "permitrootlogin yesish", "", "nao_verificado", "não reconhecido"),
 ]
 
 falhas = 0

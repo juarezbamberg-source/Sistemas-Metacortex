@@ -173,14 +173,29 @@ def interpretar(inv: dict) -> dict:
     # era exatamente o falso desvio da vaia 3.
     sshd_txt = (inv.get("sshd") or "").strip()
     root_login, root_motivo = None, None
-    m = None
+    # Tokens conhecidos do sshd para PermitRootLogin. Restringir a isto — em vez
+    # de aceitar qualquer \S+ — e o que impede '"prohibit-password".' (aspa e
+    # ponto) de ser lido como valor: o defeito que gerou o falso desvio.
+    VALORES_SSHD = {
+        "yes": True, "no": False,
+        "prohibit-password": False, "without-password": False,
+        "forced-commands-only": False,
+    }
+    valor, incerto = None, None
     for linha in sshd_txt.splitlines():
-        mm = re.match(r'^permitrootlogin\s+(\S+)', linha.strip(), re.I)
-        if mm:
-            m = mm
+        mm = re.match(r'^permitrootlogin\s+([A-Za-z][A-Za-z-]*)\s*$', linha.strip(), re.I)
+        if mm and mm.group(1).lower() in VALORES_SSHD:
+            valor = mm.group(1).lower()
             break
-    if m:
-        root_login = m.group(1).lower() not in ("no", "prohibit-password", "without-password", "forced-commands-only")
+        mm2 = re.match(r'^permitrootlogin\s+(\S+)', linha.strip(), re.I)
+        if mm2:
+            incerto = mm2.group(1)
+            break
+    if valor is not None:
+        root_login = VALORES_SSHD[valor]
+    elif incerto is not None:
+        root_motivo = (f"sshd -T informou um valor não reconhecido para PermitRootLogin "
+                       f"({incerto!r}) — não é possível decidir sem interpretar")
     else:
         arq = (inv.get("sshd_arq") or "").strip()
         efetivas = [l for l in arq.splitlines() if l.strip() and not l.strip().startswith("#")]
