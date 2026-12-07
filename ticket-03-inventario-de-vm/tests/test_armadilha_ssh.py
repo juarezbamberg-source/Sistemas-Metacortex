@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """Caso do t03 real: comm='ssh' vivo, 'sshd' ausente — nao pode contar como servico."""
-import importlib.util, sys
+import importlib.util, os, sys
 
-s = importlib.util.spec_from_file_location("mv", "artifacts/metacortex-vaia3/metavm.py")
-m = importlib.util.module_from_spec(s); sys.modules["mv"] = m; s.loader.exec_module(m)
+# resolve o metavm pela raiz do ticket: funciona no clone (tests/ -> raiz) e
+# tambem num checkout plano onde os dois estao lado a lado.
+_raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if not os.path.exists(os.path.join(_raiz, "metavm.py")):
+    _raiz = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, _raiz)
+import metavm as m
 
 PROC = ["sshd", "ssh", "containerd", "node_exporter", "chronyd", "chrony",
         "ntpd", "telnetd", "in.telnetd", "rpcbind"]
