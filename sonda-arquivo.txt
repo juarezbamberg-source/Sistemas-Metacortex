@@ -2,7 +2,7 @@
   "host": {
     "endereco": "127.0.0.1",
     "hostname": "0bda0f14e7b5",
-    "coletado_em": "2026-12-07T13:40:21Z"
+    "coletado_em": "2026-12-07T13:40:27Z"
   },
   "inventario": {
     "so": {
@@ -61,6 +61,11 @@
         "processo": "users:((\"sshd\",pid=3573,fd=3"
       },
       {
+        "porta": 2224,
+        "bind": "0.0.0.0",
+        "processo": "users:((\"sshd\",pid=3798,fd=3"
+      },
+      {
         "porta": 2222,
         "bind": "[::]",
         "processo": "users:((\"sshd\",pid=3303,fd=4"
@@ -69,6 +74,11 @@
         "porta": 2223,
         "bind": "[::]",
         "processo": "users:((\"sshd\",pid=3573,fd=4"
+      },
+      {
+        "porta": 2224,
+        "bind": "[::]",
+        "processo": "users:((\"sshd\",pid=3798,fd=4"
       }
     ],
     "chaves_ssh": [
@@ -77,21 +87,9 @@
       }
     ],
     "ssh": {
-      "login_de_root": true,
+      "login_de_root": false,
       "login_de_root_motivo": null
     },
     "ntp": {
       "sincronizado": null,
-      "mecanismo": null
-    }
-  },
-  "conformidade": [
-    {
-      "regra": "so.distribuicao",
-      "esperado": "ubuntu",
-      "encontrado": null,
-      "veredito": "nao_verificado",
-      "severidade": "alto"
-    },
-    {
-      "regra": "so.versao_mi
+      "mecanism
