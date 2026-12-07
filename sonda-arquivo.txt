@@ -1,38 +1,48 @@
 #!/usr/bin/env python3
-"""metavm — inventário e drift de VM Linux por SSH (somente leitura).
+"""Auditoria adversarial da vaia 3 contra o metavm.py PUBLICADO no repo.
 
-Baseline: as 11 regras do padrão do parque da Metacortex (enunciado T03).
-Laudo: contrato completo — host, inventario, conformidade (regra/esperado/
-encontrado/veredito/severidade), resumo (contagens + por_severidade).
-Saídas: JSON (para o Roster) e Markdown (para o plantão).
-Exit: 0 conforme puro · 1 desvios/não-verificados · 2 erro de uso/host morto.
-
-Correções da vaia 2 (2026-11-18):
-- dado não coletado (swap/portas vazios) agora é nao_verificado COM MOTIVO,
-  nunca falso-conforme; o campo 'encontrado' fica None (nunca o texto do veredito)
-- por_severidade conta apenas DESVIOS (como o exemplo do enunciado)
-- ADR-05 de linguagem registrada no TRD
+Nao testa o que eu acho que o codigo faz: alimenta `interpretar()` com as
+entradas hostis e le o veredito que a `conferir()` produz.
 """
-from __future__ import annotations
-import argparse, json, os, re, shutil, subprocess, sys
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
-from datetime import datetime, timezone
-from pathlib import Path
+import importlib.util, json, os, sys
 
-try:
-    import yaml
-except ImportError:
-    # pyyaml nao instalado: o CLI deste arquivo nao usa YAML (baseline e fixa em
-    # codigo). Sem isso, um host sem pyyaml morreria antes de coletar qualquer coisa.
-    yaml = None
+# resolve o metavm: argumento, ou o irmao/pai deste arquivo (roda no clone)
+_aqui = os.path.dirname(os.path.abspath(__file__))
+if len(sys.argv) > 1:
+    CAMINHO = sys.argv[1]
+elif os.path.exists(os.path.join(_aqui, "metavm.py")):
+    CAMINHO = os.path.join(_aqui, "metavm.py")
+else:
+    CAMINHO = os.path.join(os.path.dirname(_aqui), "metavm.py")
+spec = importlib.util.spec_from_file_location("mv", CAMINHO)
+mv = importlib.util.module_from_spec(spec)
+# Python 3.13+/3.14: dataclass precisa do modulo em sys.modules para resolver
+# as anotacoes (cls.__module__). Sem isso: AttributeError em dataclasses.py.
+sys.modules["mv"] = mv
+spec.loader.exec_module(mv)
 
-# ---------- baseline oficial (11 regras) ----------
-BASELINE = {
-    "so.distribuicao":                       dict(esperado="ubuntu",  severidade="alto",    tipo="cmd"),
-    "so.versao_minima":                      dict(esperado="22.04",  severidade="alto",    tipo="versao"),
-    "kernel.versao_minima":                  dict(esperado="6.5",    severidade="medio",   tipo="versao"),
-    "servicos.ativos":                       dict(esperado=["ssh", "containerd", "node_exporter", "chrony"], severidade="alto", tipo="lista"),
-    "servicos.proibidos":                    dict(esperado=["telnet.socket", "rpcbind.socket"], severidade="alto", tipo="lista_proibida"),
-    "swap.habilitado":                       dict(esperado=False,    severidade="critico", tipo="bool"),
-    "por
+COMENTARIO = '# the setting of "PermitRootLogin prohibit-password".'
+
+
+def inventario(sshd: str, sshd_arq: str) -> dict:
+    """Inventario minimo no formato que interpretar() espera."""
+    return {
+        "so": "ID=ubuntu\nVERSION_ID=\"24.04\"\n",
+        "kernel": "6.8.0-45-generic",
+        "servicos": "ssh:active\ncontainerd:active\nnode_exporter:active\nchrony:active\n",
+        "swap": "",
+        "portas": "LISTEN 0 128 0.0.0.0:22 0.0.0.0:*",
+        "chaves": "ssh-ed25519 AAAAC3 host@metacortex-platform",
+        "sshd": sshd,
+        "sshd_arq": sshd_arq,
+        "ntp": "NTPSynchronized=yes",
+    }
+
+
+def check(rotulo, sshd, sshd_arq, esperado_veredito, esperado_encontrado):
+    inv = mv.interpretar(inventario(sshd, sshd_arq))
+    conf = mv.laudo_json(mv.Host("x", "1.2.3.4", 22, "ethos", "/k", "auto"), inv, "x")["conformidade"]
+    c = [x for x in conf if x["regra"] == "ssh.login_de_root"][0]
+    ok = (c["veredito"] == esperado_veredito) and (c["encontrado"] == esperado_encontrado)
+    if esperado_veredito == "nao_verificado":
+        ok = ok an
