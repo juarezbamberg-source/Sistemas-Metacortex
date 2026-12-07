@@ -493,3 +493,86 @@ em `nao_verificado`.
 `inventario.processos` e `inventario.ntp.motivo`. O contrato do laudo
 (`host`/`inventario`/`conformidade`/`resumo`) está igual, e as outras regras não
 foram tocadas.
+
+---
+
+# Anexo — o que o CI pegou antes da entrega (07/12/2026)
+
+Depois das correções acima, o trabalho virou outro: **fazer o CI impedir que os defeitos
+voltassem**. E ele achou coisas que eu não tinha visto.
+
+## O CI não defendia nada
+
+O job do metavm tinha um bloco inline que verificava o contrato do laudo e a idempotência
+`exec1` ≡ `exec2`. **Ele não executava `tests/`.**
+
+Consequência: qualquer regressão nas correções — o regex do `sshd`, os três estados de
+serviço, o filtro de zumbi — passaria **verde**. A banca poderia reencontrar um defeito já
+corrigido, e o CI teria dito que estava tudo bem.
+
+## O que ele achou quando passou a rodar os testes
+
+**1. `so.distribuicao` saía `nao_verificado` SEM motivo.**
+
+```python
+# antes
+add("so.distribuicao", "ubuntu", so["distribuicao"],
+    "conforme" if ... else ("desvio" if ... else nv), None)   # <- motivo None
+```
+
+Quando `/etc/os-release` não retorna `ID=`, o check caía em `nao_verificado` sem dizer por
+quê. É o **mesmo pecado** que esta vaia cobrou no `ssh.login_de_root`, vivo em outra regra.
+Só apareceu porque o gate novo passou a exigir motivo em **todos** os laudos versionados, e
+não só nos dois do `exec1/exec2`.
+
+Corrigido:
+
+```python
+else:
+    add("so.distribuicao", "ubuntu", None, nv, None,
+        "/etc/os-release não retornou ID= (arquivo ausente, sem permissão ou formato inesperado)")
+```
+
+**2. Dois testes só funcionavam na máquina do agente.**
+
+`test_cliente.py` tinha **quatro caminhos absolutos** (`/home/ethos/.assistant/workspace/
+work/{metacortex,ssh-lab}`) e `test_zombie.py` dependia de `os.fork` + `prctl` + `libc`.
+No sandbox do agente as pastas existiam e os testes passavam; no runner do GitHub, não.
+
+Reescritos sem dependência de ambiente: o `test_cliente` cria o binário falso com
+`tempfile.mkdtemp()` e apaga no `finally`; o `test_zombie` valida a **regra** injetando o
+estado do processo, em vez de forjar processos.
+
+**3. O README do T03 mandava rodar um comando que não existe.**
+
+Dizia:
+
+```bash
+python3 metavm.py check --baseline exemplos/baseline.yaml --inventario ... --saida ...
+```
+
+O CLI é posicional (`metavm <endereco> --chave ...`), a baseline é **fixa em código**, e os
+arquivos em `exemplos/` **não são lidos por ninguém**. Uma banca que seguisse o README
+receberia `error: the following arguments are required: --chave`.
+
+README reescrito e validado por script: 37 verificações (cada argumento do CLI, cada uma das
+11 regras, cada link relativo) contra o código real.
+
+## O resultado
+
+```
+Manifests (schema + regras da casa)          success
+metavm (testes + contrato + evidencia)       success
+  [ok] Testes automatizados (5 suítes + auditoria)
+  [ok] Contrato do laudo e idempotencia
+  [ok] Regressao das correcoes cobradas (vaia 3)
+Painel (somente leitura)                     success
+```
+
+## Por que isto está neste laudo
+
+Uma correção que não tem teste volta na próxima alteração. O que a banca cobrou não foi só
+o defeito — foi o método que deixou o defeito passar. O CI agora executa os testes a cada
+push e tem um gate específico para as 5 correções desta devolutiva.
+
+E o método pegou três defeitos **meus**, antes de chegarem à banca.
