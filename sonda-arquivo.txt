@@ -1,59 +1,38 @@
-name: Validar entregas
-on:
-  pull_request:
-    paths:
-      - "**.yaml"
-      - "**.yml"
-      - "**.py"
-      - "**.js"
-      - "**.json"
-      - ".github/workflows/**"
-  push:
-    branches: [main]
-    paths:
-      - "**.yaml"
-      - "**.yml"
-      - "**.py"
-      - "**.js"
-      - "**.json"
-      - ".github/workflows/**"
-permissions:
-  contents: read
-jobs:
-  manifests:
-    name: Manifests (schema + regras da casa)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - name: Baixar kubeconform
-        run: |
-          curl -sSLo kc.tar.gz "https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz"
-          tar -xf kc.tar.gz kubeconform
-          chmod +x kubeconform
-      - name: Validar manifests (chamados + workload)
-        run: |
-          ./kubeconform -strict -summary -ignore-missing-schemas \
-            ticket-02-triagem-no-cluster/chamados/ \
-            ticket-01-padrao-de-manifests/execucao/modo-escrita/
-      - name: Regras da casa (script da skill do Ticket 01)
-        run: |
-          python3 ticket-01-padrao-de-manifests/skill/scripts/validar_padrao.py \
-            ticket-01-padrao-de-manifests/execucao/modo-escrita/kube-news
-          python3 ticket-01-padrao-de-manifests/skill/scripts/validar_padrao.py \
-            ticket-01-padrao-de-manifests/execucao/modo-escrita/fake-shop
-      - name: Manifesto barrado DEVE reprovar (teste negativo)
-        run: python3 ticket-01-padrao-de-manifests/tests/test_validador.py
-  ferramentas:
-    name: metavm (testes + contrato + evidencia)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Dependencias do metavm
-        run: pip install pyyaml
-      # Os testes de tests/ sao a prova das correcoes que a banca cobrou.
-      # Antes o CI tinha um bloco inline que NAO os executava: uma regr
+#!/usr/bin/env python3
+"""metavm — inventário e drift de VM Linux por SSH (somente leitura).
+
+Baseline: as 11 regras do padrão do parque da Metacortex (enunciado T03).
+Laudo: contrato completo — host, inventario, conformidade (regra/esperado/
+encontrado/veredito/severidade), resumo (contagens + por_severidade).
+Saídas: JSON (para o Roster) e Markdown (para o plantão).
+Exit: 0 conforme puro · 1 desvios/não-verificados · 2 erro de uso/host morto.
+
+Correções da vaia 2 (2026-11-18):
+- dado não coletado (swap/portas vazios) agora é nao_verificado COM MOTIVO,
+  nunca falso-conforme; o campo 'encontrado' fica None (nunca o texto do veredito)
+- por_severidade conta apenas DESVIOS (como o exemplo do enunciado)
+- ADR-05 de linguagem registrada no TRD
+"""
+from __future__ import annotations
+import argparse, json, os, re, shutil, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+try:
+    import yaml
+except ImportError:
+    # pyyaml nao instalado: o CLI deste arquivo nao usa YAML (baseline e fixa em
+    # codigo). Sem isso, um host sem pyyaml morreria antes de coletar qualquer coisa.
+    yaml = None
+
+# ---------- baseline oficial (11 regras) ----------
+BASELINE = {
+    "so.distribuicao":                       dict(esperado="ubuntu",  severidade="alto",    tipo="cmd"),
+    "so.versao_minima":                      dict(esperado="22.04",  severidade="alto",    tipo="versao"),
+    "kernel.versao_minima":                  dict(esperado="6.5",    severidade="medio",   tipo="versao"),
+    "servicos.ativos":                       dict(esperado=["ssh", "containerd", "node_exporter", "chrony"], severidade="alto", tipo="lista"),
+    "servicos.proibidos":                    dict(esperado=["telnet.socket", "rpcbind.socket"], severidade="alto", tipo="lista_proibida"),
+    "swap.habilitado":                       dict(esperado=False,    severidade="critico", tipo="bool"),
+    "por
