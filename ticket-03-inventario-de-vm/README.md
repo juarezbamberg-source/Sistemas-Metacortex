@@ -1,43 +1,125 @@
 # Ticket 03 — metavm: inventário e drift de VMs por SSH
 
-CLI **somente leitura** que conecta por SSH, coleta fatos das VMs, compara com a baseline e dá veredito por check: `conforme` / `desvio` / `nao_verificado` (com motivo e severidade). Saída Markdown + JSON; exit 0/1/2.
+CLI **somente leitura** que conecta por SSH, coleta fatos da VM, compara com a baseline
+e dá veredito por check: `conforme` / `desvio` / `nao_verificado` (sempre com motivo e
+severidade). Saída Markdown + JSON; exit 0/1/2.
 
-## Entregue
+> **Se você veio de uma versão anterior deste README:** o comando `metavm check --baseline
+> exemplos/baseline.yaml` **não existe**. O CLI atual é posicional (`metavm <endereco>
+> --chave ...`) e a baseline é fixa em código, com as 11 regras do enunciado. Os arquivos
+> em `exemplos/` são históricos de um desenho anterior e não são lidos pelo código.
+
+## Uso
+
+```bash
+python3 metavm.py 10.0.0.12 --chave ~/.ssh/id_ed25519 --usuario ubuntu \
+    --porta 22 --ssh-cmd auto --saida laudos/
+```
+
+| Argumento | O que é |
+|---|---|
+| `endereco` | host a auditar (posicional, obrigatório) |
+| `--chave` | chave privada SSH (obrigatório) |
+| `--porta` | porta SSH (padrão 22) |
+| `--usuario` | usuário da conexão (padrão `ethos`) |
+| `--ssh-cmd` | `auto` (padrão) · `ssh` · `dbclient` · caminho completo |
+| `--saida` | diretório para `laudo.json` e `laudo.md` |
+| `--nome` | nome do host no laudo |
+
+Exit codes: **0** tudo conforme · **1** existe desvio ou não verificado · **2** erro de uso
+ou host inalcançável (nada é coletado).
+
+## As 11 regras da baseline
+
+| Regra | Esperado | Severidade | Tipo |
+|---|---|---|---|
+| `so.distribuicao` | `ubuntu` | alto | cmd |
+| `so.versao_minima` | `22.04` | alto | versao |
+| `kernel.versao_minima` | `6.5` | medio | versao |
+| `servicos.ativos` | `ssh` `containerd` `node_exporter` `chrony` | alto | lista |
+| `servicos.proibidos` | nenhum ativo (`telnet.socket`, `rpcbind.socket`) | alto | lista |
+| `swap.habilitado` | `false` | critico | bool |
+| `portas_em_escuta.publicas_permitidas` | `[22]` | critico | portas |
+| `portas_em_escuta.somente_rede_interna` | `[9100]` | critico | portas |
+| `chaves_ssh.emitidas_por` | `metacortex-platform` | critico | chaves |
+| `ssh.login_de_root` | `false` | alto | sshd |
+| `ntp.sincronizado` | `true` | medio | ntp |
+
+Baseline **fixa em código** (`BASELINE`, no topo de `metavm.py`) — é a do enunciado, não
+configurável.
+
+## O que o metavm faz de diferente
+
+**Nunca inventa estado.** Três decisões que custaram correções e hoje estão travadas por
+teste automatizado no CI:
+
+1. **`ssh.login_de_root` usa só a configuração efetiva.** O valor vem de `sshd -T` (que
+   resolve `Include`, blocos `Match` e os defaults internos). O texto do `sshd_config` é
+   lido por um canal separado e serve **apenas** para redigir o motivo — nunca como valor.
+   Sem `sshd -T`, o veredito é `nao_verificado` com o motivo explícito.
+2. **Serviço: três estados, não dois.** `active` / `inactive` / `desconhecido`. Sem systemd,
+   o veredito é por **processo em `/proc/<pid>/comm`, filtrando o estado** em
+   `/proc/<pid>/stat` (só `R`, `S` e `D` estão vivos; `Z` é zumbi e não conta).
+3. **NTP com três fontes independentes.** `timedatectl show`, `chronyc tracking` e `ntpq -p`.
+   Nenhuma disponível → `nao_verificado` com o motivo nomeando cada fonte.
+
+## Evidência
+
+| Arquivo | O que prova |
+|---|---|
+| [`evidencia/docker-real/`](evidencia/docker-real/) | Ubuntu 24.04 real em Docker, usuário **sem sudo**: `ssh.login_de_root` sai `nao_verificado` com motivo (antes saía `desvio` — o falso positivo que a banca apontou) |
+| [`evidencia/docker-real-root/`](evidencia/docker-real-root/) | **Controle experimental**: mesmo host, mesmo usuário root, só a configuração muda → `desvio` com `PermitRootLogin yes`, `conforme` com a padrão |
+| [`evidencia/exec1/`](evidencia/exec1/) · [`exec2/`](evidencia/exec2/) | Duas execuções idênticas (idempotência), contrato do laudo, exit 1 |
+| [`evidencia/linux-real/`](evidencia/linux-real/) | Auditoria contra nó Debian 12 de verdade |
+
+O [`evidencia/README.md`](evidencia/README.md) diz qual evidência corresponde a qual versão
+do código — as pastas `exec1`, `exec2` e `linux-real` são de novembro e valem como histórico
+do contrato; a evidência do código atual é `docker-real/` e `docker-real-root/`.
+
+## Testes
+
+```bash
+cd ticket-03-inventario-de-vm
+for t in tests/test_*.py; do python3 "$t"; done
+```
+
+| Teste | Trava |
+|---|---|
+| `tests/test_vaia3.py` | comentário do `sshd_config` não vira valor; valor desconhecido não vira veredito |
+| `tests/test_servicos_ntp.py` | serviço não-consultável ≠ serviço parado; NTP com 3 fontes |
+| `tests/test_zombie.py` | zumbi não conta como serviço; cliente `ssh` ≠ servidor |
+| `tests/test_armadilha_ssh.py` | `comm='ssh'` sozinho não vira serviço ativo |
+| `tests/test_cliente.py` | opções certas por cliente SSH (`ssh` × `dbclient`) |
+| `tests/auditar_vaia3.py` | 18 casos adversariais contra `interpretar()`/`conferir()` |
+
+Rodam no CI a cada push que toque `.py`, junto com o gate de regressão das correções
+cobradas pela banca.
+
+## Especificação
 
 | Item | Caminho |
 |---|---|
-| Especificação (arco OpenSpec) | [`spec/PRD.md`](spec/PRD.md) · [`spec/TRD-ADRs.md`](spec/TRD-ADRs.md) (4 ADRs) |
-| **Ciclo OpenSpec versionado** (proposta, tarefas, specs, arquivamento) | [`openspec/changes/auditoria-vm-ssh/openspec.md`](openspec/changes/auditoria-vm-ssh/openspec.md) |
-| **Laudo no contrato do enunciado** (host/inventario/conformidade/resumo, 11 regras) | [`evidencia/exec1/laudo.json`](evidencia/exec1/laudo.json) · [`evidencia/exec1/laudo.md`](evidencia/exec1/laudo.md) — 1ª execução; a 2ª (idempotente) está em [`evidencia/exec2/`](evidencia/exec2/) |
-| Ferramenta | [`metavm.py`](metavm.py) (módulo único: modelo, baseline com herança `extends`, coleta, comparação, relatórios, CLI) |
-| Baseline e inventário de exemplo | [`exemplos/baseline.yaml`](exemplos/baseline.yaml) · [`exemplos/inventario.yaml`](exemplos/inventario.yaml) |
-| Evidência completa (exit codes, host morto, idempotência) | [`evidencia/README.md`](evidencia/README.md) |
+| PRD | [`spec/PRD.md`](spec/PRD.md) |
+| TRD + 4 ADRs | [`spec/TRD-ADRs.md`](spec/TRD-ADRs.md) |
+| Ciclo OpenSpec versionado | [`openspec/changes/auditoria-vm-ssh/openspec.md`](openspec/changes/auditoria-vm-ssh/openspec.md) |
 
-## Parque de execução (sandbox, sem OpenSSH/sudo)
+## Histórico de correções da banca
 
-3 "VMs" = servidores **dropbear** (binário estático Alpine aarch64 + musl) em `127.0.0.11/12/13:2221`, hostkeys distintas, auth por chave ed25519 — instalados em `tmp/vm/` do sandbox (fora do repo). Limitação honesta: mesmo kernel/sistema; os checks provam o fluxo ponta a ponta, não heterogeneidade real.
+O laudo completo, com causa, correção e prova de cada devolutiva, está em
+[`docs/LAUDO-CORRECAO-VAIA3.md`](../docs/LAUDO-CORRECAO-VAIA3.md). Resumo:
 
-## Prova de execução (2026-09-30)
+| Devolutiva | O que era | Estado |
+|---|---|---|
+| Vaia 3 | `ssh -T` falha → caía no `grep` do arquivo e lia um **comentário** como diretiva → falso `desvio` | corrigido, provado em Docker real |
+| Anexo | `servicos.proibidos` dava `conforme` **sem ter olhado** (systemctl ausente virava "inativo") | corrigido: veredito por `/proc`, com motivo |
+| Anexo | `timedatectl` vazio virava `nao_verificado` genérico | corrigido: motivo nomeia cada fonte |
+| Auditoria | `so.distribuicao` saía `nao_verificado` **sem motivo** | corrigido |
 
-```
-$ python3 metavm.py check --baseline exemplos/baseline.yaml --inventario exemplos/inventario.yaml --saida exemplos/saida
-3 hosts · 7 conforme(s) · 0 desvio(s) · 6 não verificado(s)
-  web-01: banner-metacortex → nao_verificado (info) cat: can't open '/etc/issue.net': No such file
-  db-01: postgres-usuario  → nao_verificado (critical) id: unknown user postgres
-  ...
-exit=1
-```
+## Limitações declaradas
 
-Os `nao_verificado` são reais (sandbox não tem esses usuários/arquivos) — exatamente o comportamento exigido (RF-05): isolar falha por item, não derrubar o run. **Teste unitário** (comparação regex/igualdade, herança `extends`, host inalcançável isolado): `TESTES OK`.
-
-## Como reproduzir
-
-```bash
-# no sandbox do agente (parque dropbear no ar)
-python3 metavm.py check --baseline exemplos/baseline.yaml --inventario exemplos/inventario.yaml --saida exemplos/saida
-
-# testes unitários (sem SSH)
-python3 -c "import metavm; ..."   # ver README acima / sessão de execução
-```
-
-Requisitos: Python 3.10+, PyYAML; cliente SSH (`dbclient` do dropbear ou OpenSSH) configurável em `inventario.yaml → opcoes.ssh_cmd`.
+- O parque de teste original eram servidores **dropbear** sobre o mesmo kernel, não VMs
+  heterogêneas. As provas em Docker real (07/12) eliminam parte disso.
+- `systemctl`, `timedatectl` e `ss` não existem num container sem systemd — nesses casos o
+  metavm diz `nao_verificado` com motivo, em vez de inventar veredito.
+- O teste de conexão como `root` foi feito em container de laboratório; num host de
+  produção a política de acesso a root é outra.
