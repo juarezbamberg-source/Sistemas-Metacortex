@@ -228,8 +228,13 @@ def interpretar(inv: dict) -> dict:
             if porta.isdigit():
                 proc = partes[-1] if "users:" in linha else ""
                 portas.append({"porta": int(porta), "bind": bind or "0.0.0.0", "processo": proc.strip('()"')})
+    # 'sem-arquivo' e' a marca que o coletor imprime quando o `cat` falhou: nao
+    # sabemos se nao existe chave ou se o arquivo nao pode ser lido. Sao coisas
+    # diferentes — arquivo lido e sem chave e' desvio; ilegivel e' nao_verificado.
+    chaves_txt = (inv.get("chaves") or "")
+    chaves_legivel = "sem-arquivo" not in chaves_txt
     chaves = []
-    for linha in (inv.get("chaves") or "").splitlines():
+    for linha in chaves_txt.splitlines():
         if linha.startswith(("ssh-", "ecdsa-", "sk-")):
             m = re.search(r'\s(\S+@\S+)\s*$', linha)
             chaves.append({"identificacao": m.group(1) if m else "desconhecida"})
@@ -318,6 +323,8 @@ def interpretar(inv: dict) -> dict:
         "swap": {"habilitado": swap_hab, "tamanho": swap_tam, "coletado": swap_coletado},
         "portas_em_escuta": portas,
         "chaves_ssh": chaves,
+        # preserva a marca do coletor: "lido e vazio" != "nao consegui ler"
+        "chaves_legivel": chaves_legivel,
         "ssh": {"login_de_root": root_login, "login_de_root_motivo": root_motivo},
         "ntp": {"sincronizado": ntp_sync, "mecanismo": ntp_mec,
                 "motivo": ntp_motivo},
@@ -370,8 +377,21 @@ def conferir(inv: dict) -> list:
         proibidos_ativos = [s for s in PROIBIDOS
                             if ativos.get(s) == "active"
                             or any(proc.get(p) for p in PROC_PROIBIDO.get(s, []))]
-        add("servicos.proibidos", "nenhum ativo", proibidos_ativos,
-            "desvio" if proibidos_ativos else "conforme", None)
+        # ARMADILHA (achada em 07/12, mesma familia da vaia): um servico proibido
+        # cujo estado o systemctl NAO SOUBE informar (desconhecido) nao entrava na
+        # lista e a regra virava `conforme` — dizendo que nao ha servico proibido
+        # ativo quando, na verdade, ninguem conseguiu olhar. `conforme` exige
+        # ausencia COMPROVADA. Com qualquer proibido indeterminado: nao_verificado.
+        proibidos_indet = [s for s in PROIBIDOS if ativos.get(s) == "desconhecido"
+                           and not any(proc.get(p) for p in PROC_PROIBIDO.get(s, []))]
+        if proibidos_ativos:
+            add("servicos.proibidos", "nenhum ativo", proibidos_ativos, "desvio", None)
+        elif proibidos_indet:
+            add("servicos.proibidos", "nenhum ativo", None, nv, None,
+                "systemctl não soube informar o estado de: " + ", ".join(proibidos_indet)
+                + " — ausência de serviço proibido não comprovada")
+        else:
+            add("servicos.proibidos", "nenhum ativo", [], "conforme", None)
     elif inv.get("systemd", {}).get("presente") is False and proc:
         # Sem systemd: o que da para afirmar e' o PROCESSO, nao o servico.
         # Servico parado e servico nao-consultavel deixam de ser a mesma coisa.
@@ -416,11 +436,35 @@ def conferir(inv: dict) -> list:
     internas = sorted({p["porta"] for p in inv["portas_em_escuta"] if p["bind"] not in ("0.0.0.0", "*", "[::]", "::")})
     esperadas_int = BASELINE["portas_em_escuta.somente_rede_interna"]["esperado"]
     expostas = [p for p in esperadas_int if p in publicas]
-    add("portas_em_escuta.somente_rede_interna", f"{esperadas_int} só na rede interna", internas or (publicas if expostas else []), "desvio" if expostas else "conforme", None)
+    # Mesma familia da vaia: sem `ss`/`netstat` nao ha lista de portas, e a regra
+    # dava `conforme` (nenhuma porta esperada estava publica) quando na verdade
+    # ninguem olhou. Ausencia comprovada, nao ausencia de dado.
+    if not portas_coletadas:
+        add("portas_em_escuta.somente_rede_interna", f"{esperadas_int} só na rede interna",
+            None, nv, None, "ss/netstat não retornaram dados — não há como afirmar onde as portas escutam")
+    else:
+        add("portas_em_escuta.somente_rede_interna", f"{esperadas_int} só na rede interna", internas or (publicas if expostas else []), "desvio" if expostas else "conforme", None)
     ids = [c["identificacao"] for c in inv["chaves_ssh"]]
     nao_plataforma = [i for i in ids if "metacortex-platform" not in i]
-    (add("chaves_ssh.emitidas_por", "metacortex-platform", ids or None, "desvio" if nao_plataforma else "conforme", None)
-     if ids else add("chaves_ssh.emitidas_por", "metacortex-platform", None, nv, None, "authorized_keys vazio ou inacessível"))
+    # 'sem-arquivo' e' a marca que o COLETOR imprime quando o `cat` falhou.
+    # conferir() recebe o inventario CRU do main (que preserva 'chaves'), mas
+    # tambem pode receber o interpretado (que traz 'chaves_legivel').
+    if "chaves" in inv:
+        chaves_legivel = "sem-arquivo" not in (inv.get("chaves") or "")
+    else:
+        chaves_legivel = bool(inv.get("chaves_legivel"))
+    if not ids:
+        # 'sem-arquivo' nao prova ausencia de chave: o `cat` pode ter falhado.
+        if chaves_legivel:
+            add("chaves_ssh.emitidas_por", "metacortex-platform", [], "desvio", None,
+                "authorized_keys foi lido e está vazio ou só tem comentários — nenhuma chave emitida")
+        else:
+            add("chaves_ssh.emitidas_por", "metacortex-platform", None, nv, None,
+                "authorized_keys ilegível (arquivo ausente ou sem permissão) — não há como afirmar quais chaves existem")
+    elif nao_plataforma:
+        add("chaves_ssh.emitidas_por", "metacortex-platform", ids, "desvio", None)
+    else:
+        add("chaves_ssh.emitidas_por", "metacortex-platform", ids, "conforme", None)
     rl = inv["ssh"]["login_de_root"]
     if rl is None:
         add("ssh.login_de_root", False, None, nv, None,
