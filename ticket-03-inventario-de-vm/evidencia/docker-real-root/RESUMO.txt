@@ -1,0 +1,55 @@
+EXECUCAO REAL COMO ROOT: Docker ubuntu:24.04 na maquina do Juarez, 2026-12-07 13:40 UTC
+Container: 0bda0f14e7b5 | sshd 2223 (PermitRootLogin yes em drop-in) e 2224 (config padrao)
+Conexao como root comprovada: uid=0(root) gid=0(root)
+
+CONTROLE EXPERIMENTAL: mesmo comando, mesmo usuario root, mesmo host.
+A UNICA variavel que muda e a configuracao do sshd.
+
++---------------------+---------------+-------------+----------+
+| configuracao        | sshd -T diz   | encontrado  | veredito |
++---------------------+---------------+-------------+----------+
+| drop-in PermitRootLogin yes | permitrootlogin yes           | True  | desvio   |
+| removido (padrao)           | permitrootlogin without-password | False | conforme |
++---------------------+---------------+-------------+----------+
+
+LAUDO 1 - root LIBERADO (laudo-root-liberado.json):
+  {
+    "regra": "ssh.login_de_root",
+    "esperado": false,
+    "encontrado": true,
+    "veredito": "desvio",
+    "severidade": "alto",
+    "motivo": null
+  }
+  resumo: {"conforme": 3, "desvio": 5, "nao_verificado": 3,
+           "por_severidade": {"critico": 3, "alto": 2, "medio": 0}}
+
+LAUDO 2 - root por chave, config PADRAO (laudo-root-padrao.json):
+  {
+    "regra": "ssh.login_de_root",
+    "esperado": false,
+    "encontrado": false,
+    "veredito": "conforme",
+    "severidade": "alto",
+    "motivo": null
+  }
+  resumo: {"conforme": 4, "desvio": 4, "nao_verificado": 3,
+           "por_severidade": {"critico": 3, "alto": 1, "medio": 0}}
+
+O QUE ISSO PROVA:
+  O metavm le a CONFIGURACAO EFETIVA (sshd -T), nao o texto do arquivo.
+  Com a diretiva efetiva -> desvio. Sem ela -> conforme. O mesmo binario,
+  o mesmo metodo de coleta, o mesmo host.
+
+POR QUE NAO SE USOU `sshd -p 2223 -o PermitRootLogin=yes`:
+  `sshd -T` e o sshd LENDO a configuracao; ele nao ve as opcoes de linha de
+  comando de outra instancia. O daemon aceitaria root mas o sshd -T continuaria
+  respondendo without-password, e o laudo sairia `conforme` — o teste nao
+  provaria nada. Por isso a diretiva foi escrita num drop-in de verdade
+  (/etc/ssh/sshd_config.d/99-metavm-root.conf).
+
+DEFEITO DO PROPRIO SCRIPT, corrigido e registrado:
+  Set-Content no PowerShell 5.1 converte \n em \r\n. O bash do container
+  entao recebeu uma linha com "\r: command not found" (linha 94). Nao afetou
+  nenhum resultado — os dois laudos saíram completos — mas a correcao e
+  [IO.File]::WriteAllText com Encoding ASCII, que nao toca nos finais de linha.

@@ -216,32 +216,89 @@ com `auto` usa o primeiro que existir. Cada cliente recebe os argumentos certos:
 
 ---
 
-## 8. Limites honestos
+## 8. O teste como `root` — feito em 07/12/2026, 13:40 UTC
 
-- **O `sshd -T` de sucesso foi exercitado** com o binário oficial do Ubuntu 24.04, mas
-  executado fora do container (via loader da rootfs). Dentro do container, o caminho
-  exercitado foi o de **falha** — que é o do relato.
-- **O teste como `root` não completou**: o sshd foi subido com `PermitRootLogin=no`, então
-  a conexão como root foi recusada. É defeito do meu roteiro de teste, não da ferramenta; o
-  caso de sucesso está coberto pelos 8 testes automatizados e pela saída real do `sshd -T`.
-- O motor SSH da ferramenta continua sendo `dbclient`/`ssh` via subprocess; nada de
-  biblioteca externa.
+A primeira rodada tinha deixado esta lacuna: o sshd foi iniciado com `PermitRootLogin=no`,
+então a conexão como root era recusada. **Agora está fechada.**
+
+É o que mais importa, porque é o **controle experimental**: mesmo comando, mesmo usuário
+root, mesmo host — só a configuração do sshd muda.
+
+| Configuração do sshd | `sshd -T` responde | `encontrado` | Veredito |
+|---|---|---|---|
+| drop-in com `PermitRootLogin yes` | `permitrootlogin yes` | `true` | **desvio** |
+| drop-in removido (padrão do Ubuntu) | `permitrootlogin without-password` | `false` | **conforme** |
+
+Conexão comprovada como root: `uid=0(root) gid=0(root) groups=0(root)`.
+
+Laudos versionados em
+[`evidencia/docker-real-root/`](docker-real-root/): `laudo-root-liberado.json`,
+`laudo-root-padrao.json` e o `RESUMO.txt` com o quadro acima.
+
+### Por que não usei `sshd -p 2223 -o PermitRootLogin=yes`
+
+Porque **não teria provado nada**. `sshd -T` é o sshd *lendo a configuração*: ele não vê as
+opções de linha de comando de uma instância que já está rodando. O daemon aceitaria root,
+mas o `sshd -T` continuaria respondendo `without-password` — e o laudo sairia `conforme`.
+
+Por isso a diretiva foi escrita num **drop-in de verdade**
+(`/etc/ssh/sshd_config.d/99-metavm-root.conf`), que é exatamente o caso "diretiva existe e
+não está comentada" — o mesmo cenário do relato da banca, invertido.
+
+### Um defeito do próprio script de teste
+
+`Set-Content` no PowerShell 5.1 converte `\n` em `\r\n`. O bash do container recebeu uma
+linha com `\r` e reclamou (`$'\r': command not found`, linha 94). **Não afetou nenhum
+resultado** — os dois laudos saíram completos e idênticos ao esperado —, mas a correção é
+`[IO.File]::WriteAllText(...)` com `Encoding::ASCII`, que não mexe nos finais de linha.
 
 ---
 
-## 9. Como reproduzir
+## 9. Limites honestos que restam
 
-```powershell
-docker run -d --name t03 -p 2222:2222 ubuntu:24.04 sleep infinity
-docker exec t03 bash -c "apt-get update -qq; apt-get install -y -qq openssh-server python3"
-docker exec t03 bash -c "useradd -m -s /bin/bash ethos"
-docker cp userkey t03:/root/userkey          # chave OpenSSH (ver armadilha 2 abaixo)
-docker exec t03 bash -c "mkdir -p /run/sshd; ssh-keygen -A; /usr/sbin/sshd -p 2222"
-docker exec t03 bash -c "python3 metavm.py 127.0.0.1 --porta 2222 --usuario ethos \
-    --chave /root/userkey --ssh-cmd ssh"
+- **`ssh.login_de_root` está coberto nos dois sentidos** com execução real como root.
+- O motor SSH continua sendo `dbclient`/`ssh` via subprocess; nada de biblioteca externa.
+- O `nao_verificado` de `systemctl`, `timedatectl` e `ss` persiste — é característica do
+  container, não da ferramenta: sem systemd não há serviço para consultar.
+- Os 3 `nao_verificado` que sobram nos dois laudos são os mesmos de antes (serviços sem
+  systemd, `timedatectl` ausente, chave sem identificador `metacortex-platform`).
+
+---
+
+## 10. Como reproduzir
+
+O caminho completo (os dois sentidos) está em `teste-root-2223.ps1`, no chat. O essencial:
+
+```bash
+# base
+docker run -d --name t03 ubuntu:24.04 sleep infinity
+docker exec t03 bash -lc "apt-get update -qq; apt-get install -y -qq openssh-server python3"
+docker exec t03 bash -lc "useradd -m -s /bin/bash ethos"
+docker cp userkey-openssh t03:/root/userkey
+docker cp metavm.py t03:/root/metavm.py
+docker exec t03 bash -c "ssh-keygen -y -f /root/userkey > /root/userkey.pub; \
+    mkdir -p /run/sshd; ssh-keygen -A"
+
+# ---- sentido A: root LIBERADO -> espera desvio ----
+docker exec t03 bash -c "printf 'PermitRootLogin yes\n' \
+    > /etc/ssh/sshd_config.d/99-teste.conf"
+docker exec t03 bash -c "cd /root && ssh-keygen -y -f userkey > /root/.ssh/authorized_keys"
+docker exec t03 bash -c "/usr/sbin/sshd -p 2223"
+docker exec t03 bash -c "sshd -T | grep -i '^permitrootlogin'"      # permitrootlogin yes
+docker exec t03 bash -c "cd /root && python3 metavm.py 127.0.0.1 --porta 2223 \
+    --usuario root --chave /root/userkey --ssh-cmd ssh --saida /root/saida-A"
+
+# ---- sentido B: config padrao -> espera conforme ----
+docker exec t03 bash -c "rm -f /etc/ssh/sshd_config.d/99-teste.conf"
+docker exec t03 bash -c "/usr/sbin/sshd -p 2224"
+docker exec t03 bash -c "sshd -T | grep -i '^permitrootlogin'"      # ... without-password
+docker exec t03 bash -c "cd /root && python3 metavm.py 127.0.0.1 --porta 2224 \
+    --usuario root --chave /root/userkey --ssh-cmd ssh --saida /root/saida-B"
 ```
 
-Duas armadilhas que custaram rodadas e ficam registradas:
+Não precisa de `-p` no `docker run`: todo o teste roda **dentro** do container.
+
+Três armadilhas que custaram rodadas e ficam registradas:
 
 1. **`sshd` em container sem systemd** exige `mkdir -p /run/sshd`, senão:
    `Missing privilege separation directory: /run/sshd`. O pacote só cria o diretório via
@@ -249,6 +306,8 @@ Duas armadilhas que custaram rodadas e ficam registradas:
 2. **Chave gerada por `dropbearkey` não serve para o OpenSSH.**
    `Load key: error in libcrypto` — o formato é binário do dropbear, não
    `-----BEGIN OPENSSH PRIVATE KEY-----`. Tem que ser `ssh-keygen`.
+3. **`Set-Content` do PowerShell 5.1 grava CRLF**, e um `.sh` com `\r` morre no bash do
+   container (`$'\r': command not found`). Usar `[IO.File]::WriteAllText` com ASCII.
 
 ---
 

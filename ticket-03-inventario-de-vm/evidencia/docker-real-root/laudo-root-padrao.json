@@ -1,0 +1,202 @@
+{
+  "host": {
+    "endereco": "127.0.0.1",
+    "hostname": "0bda0f14e7b5",
+    "coletado_em": "2026-12-07T13:40:27Z"
+  },
+  "inventario": {
+    "so": {
+      "distribuicao": null,
+      "versao": null
+    },
+    "kernel": {
+      "versao": "6.6.87.2-microsoft-standard-WSL2"
+    },
+    "servicos": [
+      {
+        "nome": "ssh",
+        "tipo": "service",
+        "estado": "inativo"
+      },
+      {
+        "nome": "containerd",
+        "tipo": "service",
+        "estado": "inativo"
+      },
+      {
+        "nome": "node_exporter",
+        "tipo": "service",
+        "estado": "inativo"
+      },
+      {
+        "nome": "chrony",
+        "tipo": "service",
+        "estado": "inativo"
+      },
+      {
+        "nome": "proibido-telnet.socket",
+        "tipo": "socket",
+        "estado": "inativo"
+      },
+      {
+        "nome": "proibido-rpcbind.socket",
+        "tipo": "socket",
+        "estado": "inativo"
+      }
+    ],
+    "swap": {
+      "habilitado": true,
+      "tamanho": "partition",
+      "coletado": true
+    },
+    "portas_em_escuta": [
+      {
+        "porta": 2222,
+        "bind": "0.0.0.0",
+        "processo": "users:((\"sshd\",pid=3303,fd=3"
+      },
+      {
+        "porta": 2223,
+        "bind": "0.0.0.0",
+        "processo": "users:((\"sshd\",pid=3573,fd=3"
+      },
+      {
+        "porta": 2224,
+        "bind": "0.0.0.0",
+        "processo": "users:((\"sshd\",pid=3798,fd=3"
+      },
+      {
+        "porta": 2222,
+        "bind": "[::]",
+        "processo": "users:((\"sshd\",pid=3303,fd=4"
+      },
+      {
+        "porta": 2223,
+        "bind": "[::]",
+        "processo": "users:((\"sshd\",pid=3573,fd=4"
+      },
+      {
+        "porta": 2224,
+        "bind": "[::]",
+        "processo": "users:((\"sshd\",pid=3798,fd=4"
+      }
+    ],
+    "chaves_ssh": [
+      {
+        "identificacao": "desconhecida"
+      }
+    ],
+    "ssh": {
+      "login_de_root": false,
+      "login_de_root_motivo": null
+    },
+    "ntp": {
+      "sincronizado": null,
+      "mecanismo": null
+    }
+  },
+  "conformidade": [
+    {
+      "regra": "so.distribuicao",
+      "esperado": "ubuntu",
+      "encontrado": null,
+      "veredito": "nao_verificado",
+      "severidade": "alto"
+    },
+    {
+      "regra": "so.versao_minima",
+      "esperado": "22.04",
+      "encontrado": null,
+      "veredito": "nao_verificado",
+      "severidade": "alto",
+      "motivo": "dado não coletado"
+    },
+    {
+      "regra": "kernel.versao_minima",
+      "esperado": "6.5",
+      "encontrado": "6.6.87.2-microsoft-standard-WSL2",
+      "veredito": "conforme",
+      "severidade": "medio"
+    },
+    {
+      "regra": "servicos.ativos",
+      "esperado": [
+        "ssh",
+        "containerd",
+        "node_exporter",
+        "chrony"
+      ],
+      "encontrado": [],
+      "veredito": "desvio",
+      "severidade": "alto"
+    },
+    {
+      "regra": "servicos.proibidos",
+      "esperado": "nenhum ativo",
+      "encontrado": [],
+      "veredito": "conforme",
+      "severidade": "alto"
+    },
+    {
+      "regra": "swap.habilitado",
+      "esperado": false,
+      "encontrado": true,
+      "veredito": "desvio",
+      "severidade": "critico"
+    },
+    {
+      "regra": "portas_em_escuta.publicas_permitidas",
+      "esperado": [
+        22
+      ],
+      "encontrado": [
+        2222,
+        2223,
+        2224
+      ],
+      "veredito": "desvio",
+      "severidade": "critico"
+    },
+    {
+      "regra": "portas_em_escuta.somente_rede_interna",
+      "esperado": "[9100] só na rede interna",
+      "encontrado": [],
+      "veredito": "conforme",
+      "severidade": "critico"
+    },
+    {
+      "regra": "chaves_ssh.emitidas_por",
+      "esperado": "metacortex-platform",
+      "encontrado": [
+        "desconhecida"
+      ],
+      "veredito": "desvio",
+      "severidade": "critico"
+    },
+    {
+      "regra": "ssh.login_de_root",
+      "esperado": false,
+      "encontrado": false,
+      "veredito": "conforme",
+      "severidade": "alto"
+    },
+    {
+      "regra": "ntp.sincronizado",
+      "esperado": true,
+      "encontrado": null,
+      "veredito": "nao_verificado",
+      "severidade": "medio",
+      "motivo": "dado não coletado"
+    }
+  ],
+  "resumo": {
+    "conforme": 4,
+    "desvio": 4,
+    "nao_verificado": 3,
+    "por_severidade": {
+      "critico": 3,
+      "alto": 1,
+      "medio": 0
+    }
+  }
+}
