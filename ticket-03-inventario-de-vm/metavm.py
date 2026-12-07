@@ -49,7 +49,35 @@ COLETA = {
     # O Ubuntu 24.04 tem 14 linhas; 20 cobre com folga qualquer distro.
     "so":      "cat /etc/os-release 2>/dev/null | head -20",
     "kernel":  "uname -r",
-    "servicos": "for s in ssh containerd node_exporter chrony; do echo \"$s:$(systemctl is-active $s.service 2>/dev/null || systemctl is-active $s 2>/dev/null || echo inativo)\"; done; for p in telnet.socket rpcbind.socket; do echo \"proibido-$p:$(systemctl is-active $p 2>/dev/null || echo inativo)\"; done",
+    "servicos": (
+        # systemd presente? Sem isso, `systemctl is-active` falha e o coletor
+        # antigo gravava "inativo" para TUDO: serviço realmente parado e serviço
+        # que nao da para consultar viravam a mesma coisa, e a regra de
+        # servicos.proibidos chegava a dar `conforme` sem ter olhado nada.
+        'if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then '
+        '  echo "systemd:presente"; '
+        '  for s in ssh containerd node_exporter chrony telnet.socket rpcbind.socket; do '
+        '    v=$(systemctl is-active "$s" 2>/dev/null); '
+        '    case "$v" in '
+        '      active|inactive|failed|activating|deactivating|reloading) ;; '
+        '      *) v=desconhecido ;; '
+        '    esac; '
+        '    echo "svc:$s:$v"; '
+        '  done; '
+        'else echo "systemd:ausente"; fi; '
+        # Processos: /proc/<pid>/comm e' lido direto do kernel e existe em
+        # qualquer Linux, com ou sem systemd. NAO usar `pgrep -x`: o BusyBox
+        # (Alpine/container) nao reconhece -x e ainda por cima nao acha o PID 1
+        # quando ele e' reaper — `pgrep -x tini` falhava com tini vivo.
+        'for n in sshd ssh containerd node_exporter chronyd chrony ntpd telnetd in.telnetd rpcbind; do '
+        '  achou=0; '
+        '  for c in /proc/[0-9]*/comm; do '
+        '    [ -r "$c" ] || continue; '
+        '    if [ "$(cat "$c" 2>/dev/null)" = "$n" ]; then achou=1; break; fi; '
+        '  done; '
+        '  echo "proc:$n:$achou"; '
+        'done'
+    ),
     "swap":    "swapon --show 2>/dev/null | tail -n +2 | head -1",
     "portas":  "ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null",
     "chaves":  "cat ~/.ssh/authorized_keys 2>/dev/null || echo sem-arquivo",
@@ -60,7 +88,18 @@ COLETA = {
     # segundo canal, só como DIAGNÓSTICO do motivo (nunca como substituto do valor):
     # se o arquivo tem a diretiva mas ela está comentada, o motivo fica explícito.
     "sshd_arq": "grep -rhi 'permitrootlogin' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/ 2>/dev/null || true",
-    "ntp":     "timedatectl show 2>/dev/null | grep -E 'NTPSynchronized|NTPService' || timedatectl 2>/dev/null | grep -i sync",
+    # NTP: tres fontes independentes, cada uma com sua marca. Num container sem
+    # systemd o `timedatectl` nao existe e o coletor antigo voltava vazio — sem
+    # dizer se era "nao sincronizado" ou "nao da para saber". Agora sai a marca.
+    "ntp_td":  ('if [ -d /run/systemd/system ] && command -v timedatectl >/dev/null 2>&1; then '
+                'timedatectl show 2>/dev/null | grep -E "^(NTPSynchronized|NTPService)=" || echo "td:sem-dado"; '
+                'else echo "td:ausente"; fi'),
+    "ntp_chrony": ('if command -v chronyc >/dev/null 2>&1; then '
+                   'chronyc tracking 2>/dev/null | grep -iE "Leap status|System time" || echo "chrony:sem-dado"; '
+                   'else echo "chrony:ausente"; fi'),
+    "ntp_ntpq": ('if command -v ntpq >/dev/null 2>&1; then '
+                 'ntpq -p 2>/dev/null | head -5 || echo "ntpq:sem-dado"; '
+                 'else echo "ntpq:ausente"; fi'),
 }
 
 FALHA_CONEXAO = "host inalcançável"
@@ -141,11 +180,28 @@ def versao_ok(encontrada, minima):
 
 def interpretar(inv: dict) -> dict:
     dist, ver = parse_so(inv.get("so"))
+    # --- servicos: tres estados distintos, e nunca inventar "parado" ---
+    # "systemd:ausente" significa que NAO DA PARA SABER pelo systemctl. Antes o
+    # coletor gravava "inativo" para tudo, e servico parado se confundia com
+    # servico nao-consultavel — inclusive dando `conforme` falso em
+    # servicos.proibidos.
     servicos = []
+    systemd_presente = None
+    processos = {}
     for linha in (inv.get("servicos") or "").splitlines():
-        if ":" in linha:
-            nome, estado = linha.rsplit(":", 1)
-            servicos.append({"nome": nome, "tipo": "socket" if ".socket" in nome else "service", "estado": estado})
+        linha = linha.strip()
+        if linha.startswith("systemd:"):
+            systemd_presente = linha.split(":", 1)[1] == "presente"
+            continue
+        if linha.startswith("proc:"):
+            _, nome, vivo = linha.split(":", 2)
+            processos[nome] = vivo == "1"
+            continue
+        if linha.startswith("svc:") and linha.count(":") >= 2:
+            _, nome, estado = linha.split(":", 2)
+            servicos.append({"nome": nome,
+                             "tipo": "socket" if nome.endswith(".socket") else "service",
+                             "estado": estado})
     swap_linha = inv.get("swap")
     swap_coletado = bool(swap_linha and swap_linha.strip())
     swap_hab = bool(swap_coletado and swap_linha != "sem-fato")
@@ -210,20 +266,47 @@ def interpretar(inv: dict) -> dict:
             root_motivo = "sshd -T indisponível e a única ocorrência de PermitRootLogin está comentada no sshd_config — não é configuração efetiva"
         else:
             root_motivo = "sshd -T não informou PermitRootLogin e o sshd_config não define a diretiva"
-    ntp_txt = inv.get("ntp") or ""
-    ntp_sync = None
-    m = re.search(r'NTPSynchronized=(\S+)', ntp_txt) or re.search(r'synchronized:\s*(\S+)', ntp_txt, re.I)
-    if m:
-        ntp_sync = m.group(1).lower() in ("yes", "true", "sincronizado", "active")
+    # --- ntp: cada fonte diz o que viu; sem fonte, nao se decide ---
+    ntp_sync, ntp_mec, ntp_motivo = None, None, None
+    td = (inv.get("ntp_td") or "").strip()
+    ch = (inv.get("ntp_chrony") or "").strip()
+    nq = (inv.get("ntp_ntpq") or "").strip()
+
+    mtd = re.search(r'^NTPSynchronized=(yes|no)\s*$', td, re.I | re.M)
+    if mtd:
+        ntp_sync = mtd.group(1).lower() == "yes"
+        ntp_mec = "systemd-timesyncd"
+    elif ch and "Leap status" in ch:
+        mch = re.search(r'Leap status\s*:\s*(\S+)', ch, re.I)
+        if mch:
+            ntp_sync = mch.group(1).lower() == "normal"
+            ntp_mec = "chrony"
+    elif nq and re.search(r'(?m)^\s*[*+]', nq):
+        # ntpq lista os pares; '*' = selecionado, '+' = candidato.
+        ntp_sync = True
+        ntp_mec = "ntpd"
+    else:
+        vistos = []
+        if "ausente" in td:
+            vistos.append("timedatectl ausente (host sem systemd)")
+        elif td:
+            vistos.append("timedatectl sem NTPSynchronized")
+        vistos.append("chronyc ausente" if "ausente" in ch else "chronyc sem dados de rastreio")
+        vistos.append("ntpq ausente" if "ausente" in nq else "ntpq sem pares")
+        ntp_motivo = "estado de sincronização NTP não determinável: " + "; ".join(vistos)
+
     return {
         "so": {"distribuicao": dist, "versao": ver},
         "kernel": {"versao": inv.get("kernel")},
         "servicos": servicos,
+        "systemd": {"presente": systemd_presente},
+        "processos": processos,
         "swap": {"habilitado": swap_hab, "tamanho": swap_tam, "coletado": swap_coletado},
         "portas_em_escuta": portas,
         "chaves_ssh": chaves,
         "ssh": {"login_de_root": root_login, "login_de_root_motivo": root_motivo},
-        "ntp": {"sincronizado": ntp_sync, "mecanismo": "systemd-timesyncd" if ntp_sync else None},
+        "ntp": {"sincronizado": ntp_sync, "mecanismo": ntp_mec,
+                "motivo": ntp_motivo},
     }
 
 def conferir(inv: dict) -> list:
@@ -245,12 +328,43 @@ def conferir(inv: dict) -> list:
         add("kernel.versao_minima", "6.5", inv["kernel"]["versao"], "conforme" if versao_ok(inv["kernel"]["versao"], "6.5") else "desvio", None)
     else:
         add("kernel.versao_minima", "6.5", None, nv, None, "dado não coletado")
-    ativos = {s["nome"]: s["estado"] for s in inv["servicos"] if not s["nome"].startswith("proibido-")}
-    faltando = [s for s in BASELINE["servicos.ativos"]["esperado"] if ativos.get(s) != "active"]
-    (add("servicos.ativos", BASELINE["servicos.ativos"]["esperado"], [k for k, v in ativos.items() if v == "active"], "desvio" if faltando else "conforme", None)
-     if ativos else add("servicos.ativos", BASELINE["servicos.ativos"]["esperado"], None, nv, None, "sem systemctl acessível"))
-    proibidos_ativos = [s["nome"].replace("proibido-", "") for s in inv["servicos"] if s["nome"].startswith("proibido-") and s["estado"] == "active"]
-    add("servicos.proibidos", "nenhum ativo", proibidos_ativos or [], "desvio" if proibidos_ativos else "conforme", None)
+    # ---- servicos: tres caminhos, e nenhum inventa "parado" ----
+    ESPERADOS = BASELINE["servicos.ativos"]["esperado"]
+    PROIBIDOS = ["telnet.socket", "rpcbind.socket"]
+    proc = inv.get("processos") or {}
+    PROC_DE = {"ssh": ["sshd", "ssh"], "containerd": ["containerd"],
+               "node_exporter": ["node_exporter"], "chrony": ["chronyd", "chrony"]}
+    PROC_PROIBIDO = {"telnet.socket": ["telnetd", "in.telnetd"], "rpcbind.socket": ["rpcbind"]}
+
+    if inv.get("systemd", {}).get("presente"):
+        ativos = {s["nome"]: s["estado"] for s in inv["servicos"]}
+        desconhecidos = [n for n, e in ativos.items() if e == "desconhecido"]
+        faltando = [s for s in ESPERADOS if ativos.get(s) != "active"]
+        add("servicos.ativos", ESPERADOS,
+            [s for s in ESPERADOS if ativos.get(s) == "active"],
+            "desvio" if faltando else "conforme", None,
+            ("systemctl não soube informar: " + ", ".join(desconhecidos)) if desconhecidos else None)
+        proibidos_ativos = [s for s in PROIBIDOS
+                            if ativos.get(s) == "active"
+                            or any(proc.get(p) for p in PROC_PROIBIDO.get(s, []))]
+        add("servicos.proibidos", "nenhum ativo", proibidos_ativos,
+            "desvio" if proibidos_ativos else "conforme", None)
+    elif inv.get("systemd", {}).get("presente") is False and proc:
+        # Sem systemd: o que da para afirmar e' o PROCESSO, nao o servico.
+        # Servico parado e servico nao-consultavel deixam de ser a mesma coisa.
+        vivos = [s for s in ESPERADOS if any(proc.get(p) for p in PROC_DE.get(s, []))]
+        faltando = [s for s in ESPERADOS if s not in vivos]
+        add("servicos.ativos", ESPERADOS, vivos, "desvio" if faltando else "conforme", None,
+            "host sem systemd: veredito por processo em /proc, não por systemctl")
+        proib_rodando = [s for s in PROIBIDOS if any(proc.get(p) for p in PROC_PROIBIDO.get(s, []))]
+        add("servicos.proibidos", "nenhum ativo", proib_rodando,
+            "desvio" if proib_rodando else "conforme", None,
+            "host sem systemd: veredito por processo em /proc, não por systemctl")
+    else:
+        add("servicos.ativos", ESPERADOS, None, nv, None,
+            "systemctl e /proc indisponíveis: não há como afirmar estado de serviço")
+        add("servicos.proibidos", "nenhum ativo", None, nv, None,
+            "systemctl e /proc indisponíveis: não há como afirmar estado de serviço")
     if inv["swap"].get("coletado") is False:
         add("swap.habilitado", False, None, nv, None, "swapon não retornou dados neste host")
     else:
@@ -278,8 +392,12 @@ def conferir(inv: dict) -> list:
     else:
         add("ssh.login_de_root", False, rl, "desvio" if rl else "conforme", None)
     ntp = inv["ntp"]["sincronizado"]
-    (add("ntp.sincronizado", True, ntp, "conforme" if ntp else ("desvio" if ntp is False else nv), None)
-     if ntp is not None else add("ntp.sincronizado", True, None, nv, None, "dado não coletado"))
+    if ntp is None:
+        add("ntp.sincronizado", True, None, nv, None,
+            inv["ntp"].get("motivo") or "dado não coletado")
+    else:
+        add("ntp.sincronizado", True, ntp, "conforme" if ntp else "desvio", None,
+            None if ntp else f"não sincronizado (fonte: {inv['ntp'].get('mecanismo') or 'desconhecida'})")
     for c in conf:
         c["severidade"] = BASELINE[c["regra"]]["severidade"]
     return conf
