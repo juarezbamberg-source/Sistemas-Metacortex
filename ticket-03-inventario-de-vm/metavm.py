@@ -69,11 +69,22 @@ COLETA = {
         # qualquer Linux, com ou sem systemd. NAO usar `pgrep -x`: o BusyBox
         # (Alpine/container) nao reconhece -x e ainda por cima nao acha o PID 1
         # quando ele e' reaper — `pgrep -x tini` falhava com tini vivo.
+        #
+        # ZOMBIE: processo que terminou mas o pai nao chamou wait() continua em
+        # /proc, com o comm preservado e cmdline VAZIO. No t03 do Juarez havia 25
+        # sshd nesse estado (cada conexao de teste deixava o pai sem reap) e todos
+        # contavam como "servico ativo". Por isso o campo 3 de /proc/<pid>/stat
+        # (R/S/D/Z/T) entra na conta: Z e X nao estao vivos.
         'for n in sshd ssh containerd node_exporter chronyd chrony ntpd telnetd in.telnetd rpcbind; do '
         '  achou=0; '
-        '  for c in /proc/[0-9]*/comm; do '
-        '    [ -r "$c" ] || continue; '
-        '    if [ "$(cat "$c" 2>/dev/null)" = "$n" ]; then achou=1; break; fi; '
+        '  for d in /proc/[0-9]*; do '
+        '    [ -r "$d/comm" ] || continue; '
+        '    if [ "$(cat "$d/comm" 2>/dev/null)" = "$n" ]; then '
+        '      st=$(sed "s/.*) //" "$d/stat" 2>/dev/null | cut -c1); '
+        '      case "$st" in '
+        '        R|S|D) achou=1; break ;; '
+        '      esac; '
+        '    fi; '
         '  done; '
         '  echo "proc:$n:$achou"; '
         'done'
