@@ -84,7 +84,11 @@ print("3. TESTES DO T03")
 print("=" * 78)
 T = os.path.join(REPO, "ticket-03-inventario-de-vm")
 if os.path.isdir(T):
-    testes = sorted(f for f in os.listdir(os.path.join(T, "tests")) if f.startswith("test_"))
+    # EXCLUIR este proprio arquivo: ele roda tests/test_*.py, e se incluir a si
+    # mesmo entra em recursao (cada chamada abre outra) ate estourar o timeout.
+    _eu = os.path.basename(__file__)
+    testes = sorted(f for f in os.listdir(os.path.join(T, "tests"))
+                    if f.startswith("test_") and f != _eu)
     for t in testes:
         r = subprocess.run([sys.executable, os.path.join(T, "tests", t)],
                            capture_output=True, text=True, timeout=180)
