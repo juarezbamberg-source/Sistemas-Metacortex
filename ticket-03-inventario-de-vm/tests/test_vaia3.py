@@ -5,9 +5,12 @@ Reproduz o cenario exato relatado pela banca: Ubuntu 24.04, usuario sem sudo,
 `sshd -T` falha e o arquivo tem a diretiva COMENTADA.
 """
 import sys, os
-# importa o metavm do MESMO diretorio deste teste (o do clone/checkout),
-# nao de um caminho absoluto de outra maquina.
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# importa o metavm do diretorio PAI deste teste (tests/ -> raiz do ticket),
+# funcionando tanto no clone quanto no checkout local.
+_raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if not os.path.exists(os.path.join(_raiz, "metavm.py")):
+    _raiz = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, _raiz)
 import metavm
 
 # O comentario literal do relatorio da banca
