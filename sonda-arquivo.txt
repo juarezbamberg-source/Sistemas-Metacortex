@@ -1,0 +1,59 @@
+name: Validar entregas
+on:
+  pull_request:
+    paths:
+      - "**.yaml"
+      - "**.yml"
+      - "**.py"
+      - "**.js"
+      - "**.json"
+      - ".github/workflows/**"
+  push:
+    branches: [main]
+    paths:
+      - "**.yaml"
+      - "**.yml"
+      - "**.py"
+      - "**.js"
+      - "**.json"
+      - ".github/workflows/**"
+permissions:
+  contents: read
+jobs:
+  manifests:
+    name: Manifests (schema + regras da casa)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Baixar kubeconform
+        run: |
+          curl -sSLo kc.tar.gz "https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz"
+          tar -xf kc.tar.gz kubeconform
+          chmod +x kubeconform
+      - name: Validar manifests (chamados + workload)
+        run: |
+          ./kubeconform -strict -summary -ignore-missing-schemas \
+            ticket-02-triagem-no-cluster/chamados/ \
+            ticket-01-padrao-de-manifests/execucao/modo-escrita/
+      - name: Regras da casa (script da skill do Ticket 01)
+        run: |
+          python3 ticket-01-padrao-de-manifests/skill/scripts/validar_padrao.py \
+            ticket-01-padrao-de-manifests/execucao/modo-escrita/kube-news
+          python3 ticket-01-padrao-de-manifests/skill/scripts/validar_padrao.py \
+            ticket-01-padrao-de-manifests/execucao/modo-escrita/fake-shop
+      - name: Manifesto barrado DEVE reprovar (teste negativo)
+        run: python3 ticket-01-padrao-de-manifests/tests/test_validador.py
+  ferramentas:
+    name: metavm (testes + contrato + evidencia)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Dependencias do metavm
+        run: pip install pyyaml
+      # Os testes de tests/ sao a prova das correcoes que a banca cobrou.
+      # Antes o CI tinha um bloco inline que NAO os executava: uma regr
