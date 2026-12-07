@@ -1,4 +1,13 @@
-# Evidência — metavm (T03), execuções de 2026-11-18
+# Evidência — metavm (T03)
+
+> **Leia antes de julgar os números.** As três pastas abaixo — `exec1`, `exec2` e
+> `linux-real` — foram geradas pelo `metavm.py` de **18 e 19/11/2026**. Desde então o
+> coletor mudou (três estados de serviço, verificação por `/proc`, três fontes de NTP) e
+> esses laudos **não têm** os campos `inventario.systemd`, `inventario.processos` nem
+> `inventario.ntp.motivo`. Eles continuam válidos como **histórico do contrato do laudo**
+> (11 regras, `nao_verificado` sempre com motivo, idempotência exec1×exec2) e é assim que
+> o CI os usa. A evidência do código **atual** são `docker-real/` e `docker-real-root/`,
+> de 07/12/2026.
 
 Todos os arquivos abaixo vêm de execuções reais do `metavm.py` deste repositório, no host
 alpine do parque dropbear do laboratório (`127.0.0.11:2221`) e em um endereço inexistente.
