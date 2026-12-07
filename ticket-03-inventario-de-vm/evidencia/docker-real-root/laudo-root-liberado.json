@@ -187,5 +187,6 @@
       "alto": 2,
       "medio": 0
     }
-  }
+  },
+  "_nota": "Gerado em 07/12/2026 ANTES da correcao que passou a dar motivo em so.distribuicao quando /etc/os-release nao retorna ID=. O veredito nao_verificado sem motivo desse check e' o defeito que a correcao eliminou; os demais checks valem como evidencia."
 }
