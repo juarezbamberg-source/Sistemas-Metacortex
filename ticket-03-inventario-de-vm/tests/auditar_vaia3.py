@@ -4,9 +4,16 @@
 Nao testa o que eu acho que o codigo faz: alimenta `interpretar()` com as
 entradas hostis e le o veredito que a `conferir()` produz.
 """
-import importlib.util, json, sys
+import importlib.util, json, os, sys
 
-CAMINHO = sys.argv[1] if len(sys.argv) > 1 else "work/verif3/ticket-03-inventario-de-vm/metavm.py"
+# resolve o metavm: argumento, ou o irmao/pai deste arquivo (roda no clone)
+_aqui = os.path.dirname(os.path.abspath(__file__))
+if len(sys.argv) > 1:
+    CAMINHO = sys.argv[1]
+elif os.path.exists(os.path.join(_aqui, "metavm.py")):
+    CAMINHO = os.path.join(_aqui, "metavm.py")
+else:
+    CAMINHO = os.path.join(os.path.dirname(_aqui), "metavm.py")
 spec = importlib.util.spec_from_file_location("mv", CAMINHO)
 mv = importlib.util.module_from_spec(spec)
 # Python 3.13+/3.14: dataclass precisa do modulo em sys.modules para resolver
