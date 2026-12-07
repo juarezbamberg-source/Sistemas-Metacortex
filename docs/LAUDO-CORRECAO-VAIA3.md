@@ -250,7 +250,7 @@ root, mesmo host — só a configuração do sshd muda.
 Conexão comprovada como root: `uid=0(root) gid=0(root) groups=0(root)`.
 
 Laudos versionados em
-[`evidencia/docker-real-root/`](docker-real-root/): `laudo-root-liberado.json`,
+[`evidencia/docker-real-root/`](../ticket-03-inventario-de-vm/evidencia/docker-real-root/): `laudo-root-liberado.json`,
 `laudo-root-padrao.json` e o `RESUMO.txt` com o quadro acima.
 
 ### Por que não usei `sshd -p 2223 -o PermitRootLogin=yes`
