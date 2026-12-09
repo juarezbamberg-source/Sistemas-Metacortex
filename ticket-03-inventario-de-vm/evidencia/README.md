@@ -2,7 +2,13 @@
 
 > **Leia antes de julgar os números — quais laudos batem com o código de hoje.**
 >
-> **`parque-1207/` é a única evidência gerada pelo código publicado.** Rodada em
+> **Prova em Ubuntu 24.04 real**: [`PROVA-UBUNTU2404.md`](PROVA-UBUNTU2404.md) —
+> transcrição de uma execução no `ubuntu:24.04` oficial (OpenSSH 9.6p1) com o
+> `metavm.py` do commit `373671e`. Como `ethos` sem sudo: `nao_verificado` com
+> motivo. Como `root`: `conforme`. É a prova ponta a ponta; o `.json` dessa
+> rodada ficou no container e não foi versionado.
+>
+> **`parque-1207/` é a evidência `.json` gerada pelo código publicado.** Rodada em
 > 07/12 às 22:15 UTC contra o parque dropbear, com o HEAD `932b12a`. Re-interpretar o
 > `laudo.json` dela com o `metavm.py` de hoje dá **zero divergências**.
 >
