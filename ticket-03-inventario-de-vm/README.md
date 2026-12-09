@@ -4,10 +4,29 @@ CLI **somente leitura** que conecta por SSH, coleta fatos da VM, compara com a b
 e dá veredito por check: `conforme` / `desvio` / `nao_verificado` (sempre com motivo e
 severidade). Saída Markdown + JSON; exit 0/1/2.
 
-> **Se você veio de uma versão anterior deste README:** o comando `metavm check --baseline
-> exemplos/baseline.yaml` **não existe**. O CLI atual é posicional (`metavm <endereco>
-> --chave ...`) e a baseline é fixa em código, com as 11 regras do enunciado. Os arquivos
-> em `exemplos/` são históricos de um desenho anterior e não são lidos pelo código.
+## A baseline é um arquivo: `baseline.yaml`
+
+O padrão esperado de toda VM do parque vive em **`baseline.yaml`**, no formato do
+enunciado (`versao` / `aplica_a` / `esperado` / `severidade`). O `metavm` lê dele o
+valor esperado **e** a severidade de cada uma das 11 regras — nada disso está
+literal no código.
+
+O `metavm` procura a baseline nesta ordem:
+
+1. o caminho passado em `--baseline`;
+2. o `baseline.yaml` na mesma pasta do `metavm.py`;
+3. sem nenhum dos dois, a baseline embutida (as mesmas 11 regras, para rodar o
+   arquivo sozinho em qualquer máquina).
+
+```bash
+python3 metavm.py 10.0.0.12 --chave ~/.ssh/id_ed25519 --baseline baseline.yaml
+```
+
+Trocar o esperado no YAML muda o veredito — e é isso que faz dele a fonte da
+verdade. `tests/test_baseline_yaml.py` prova a paridade entre o arquivo e a
+baseline embutida, que o YAML manda de fato, e que os erros de baseline (arquivo
+ausente, YAML inválido, regra desconhecida) saem com mensagem clara e exit 2,
+nunca traceback.
 
 ## Uso
 
@@ -24,6 +43,7 @@ python3 metavm.py 10.0.0.12 --chave ~/.ssh/id_ed25519 --usuario ubuntu \
 | `--usuario` | usuário da conexão (padrão `ethos`) |
 | `--ssh-cmd` | `auto` (padrão) · `ssh` · `dbclient` · caminho completo |
 | `--saida` | diretório para `laudo.json` e `laudo.md` |
+| `--baseline` | caminho do `baseline.yaml` (padrão: o ao lado do `metavm.py`) |
 | `--nome` | nome do host no laudo |
 
 Exit codes: **0** tudo conforme · **1** existe desvio ou não verificado · **2** erro de uso

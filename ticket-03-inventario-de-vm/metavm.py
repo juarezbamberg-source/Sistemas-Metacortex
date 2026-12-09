@@ -23,12 +23,15 @@ from pathlib import Path
 try:
     import yaml
 except ImportError:
-    # pyyaml nao instalado: o CLI deste arquivo nao usa YAML (baseline e fixa em
-    # codigo). Sem isso, um host sem pyyaml morreria antes de coletar qualquer coisa.
+    # pyyaml e' necessario para ler a baseline (--baseline) e o inventario.
+    # O CLI DIZ isso ao usuario em vez de morrer com traceback; ver carregar_baseline().
     yaml = None
 
-# ---------- baseline oficial (11 regras) ----------
-BASELINE = {
+# ---------- baseline embutida (fallback) ----------
+# A fonte da verdade e' baseline.yaml, lido por carregar_baseline(). Este dicionario
+# existe para (a) rodar sem o arquivo ao lado e (b) provar que o YAML transcreve
+# exatamente as mesmas 11 regras — tests/test_baseline_yaml.py compara os dois.
+BASELINE_EMBUTIDA = {
     "so.distribuicao":                       dict(esperado="ubuntu",  severidade="alto",    tipo="cmd"),
     "so.versao_minima":                      dict(esperado="22.04",  severidade="alto",    tipo="versao"),
     "kernel.versao_minima":                  dict(esperado="6.5",    severidade="medio",   tipo="versao"),
@@ -41,6 +44,66 @@ BASELINE = {
     "ssh.login_de_root":                     dict(esperado=False,    severidade="alto",    tipo="sshd"),
     "ntp.sincronizado":                      dict(esperado=True,     severidade="medio",   tipo="ntp"),
 }
+
+def baseline_do_yaml(caminho) -> dict:
+    """Le o baseline.yaml do enunciado e devolve o mesmo formato de BASELINE_EMBUTIDA.
+
+    Estrutura do arquivo (enunciado T03):
+        esperado: { so.distribuicao, so.versao_minima, ... }
+        severidade: { critico: [...], alto: [...], medio: [...] }
+    A chave de cada regra e' o caminho aninhado com ponto (ex.: servicos.ativos).
+    """
+    if yaml is None:
+        raise ErroBaseline("pyyaml não está instalado — instale com: pip install pyyaml")
+    try:
+        with open(caminho, encoding="utf-8") as f:
+            dados = yaml.safe_load(f)
+    except FileNotFoundError:
+        raise ErroBaseline(f"baseline não encontrada: {caminho}")
+    except yaml.YAMLError as e:
+        raise ErroBaseline(f"baseline inválida em {caminho}: {e}")
+    if not isinstance(dados, dict) or "esperado" not in dados or "severidade" not in dados:
+        raise ErroBaseline(
+            f"baseline sem 'esperado' ou 'severidade' em {caminho} — "
+            "o formato esperado é o do enunciado (versao/aplica_a/esperado/severidade)")
+
+    # achatar esperado: {"so": {"distribuicao": "ubuntu"}} -> {"so.distribuicao": "ubuntu"}
+    regras = {}
+    def achatar(no, prefixo=""):
+        for k, v in no.items():
+            chave = f"{prefixo}{k}"
+            if isinstance(v, dict):
+                achatar(v, chave + ".")
+            else:
+                regras[chave] = v
+    achatar(dados["esperado"])
+
+    # severidade: {"critico": [...]} -> {regra: "critico"}
+    sev = {}
+    for nivel, lista in dados["severidade"].items():
+        for r in lista:
+            sev[r] = nivel
+
+    desconhecidas = [r for r in regras if r not in BASELINE_EMBUTIDA]
+    if desconhecidas:
+        raise ErroBaseline(
+            f"regra '{desconhecidas[0]}' existe no baseline.yaml mas o metavm não sabe "
+            f"conferi-la (regras conhecidas: {', '.join(sorted(BASELINE_EMBUTIDA))})")
+    faltando = [r for r in regras if r not in sev]
+    if faltando:
+        raise ErroBaseline(f"regra(s) sem severidade no baseline: {', '.join(sorted(faltando))}")
+
+    # monta no formato interno, preservando o 'tipo' de cada regra (a conferencia
+    # usa o tipo para decidir COMO comparar; o YAML nao carrega tipo, entao ele
+    # vem da embutida — e uma regra nova no YAML sem tipo aqui e' erro).
+    out = {}
+    for r, esperado in regras.items():
+        out[r] = dict(esperado=esperado, severidade=sev[r],
+                      tipo=BASELINE_EMBUTIDA[r]["tipo"])
+    return out
+
+class ErroBaseline(Exception):
+    """Baseline ausente, invalida ou com regra desconhecida."""
 
 COLETA = {
     "ident":   "hostname",
@@ -339,11 +402,14 @@ def interpretar(inv: dict) -> dict:
                 "motivo": ntp_motivo},
     }
 
-def conferir(inv: dict) -> list:
+def conferir(inv: dict, baseline: dict = None) -> list:
+    # 'baseline' e' o padrao contra o qual se compara: a embutida (default) ou a
+    # carregada de baseline.yaml via carregar_baseline(). Nada aqui le global.
+    B = baseline if baseline is not None else BASELINE_EMBUTIDA
     conf = []
     def add(regra, esperado, encontrado, veredito, sev, motivo=None):
         item = {"regra": regra, "esperado": esperado, "encontrado": encontrado,
-                "veredito": veredito, "severidade": BASELINE[regra]["severidade"]}
+                "veredito": veredito, "severidade": B[regra]["severidade"]}
         if motivo: item["motivo"] = motivo
         conf.append(item)
     nv = "nao_verificado"
@@ -352,24 +418,31 @@ def conferir(inv: dict) -> list:
     # so.distribuicao saia nao_verificado SEM motivo — o mesmo defeito que a
     # vaia 3 cobrou no ssh.login_de_root. regra que nao da veredito tem que
     # dizer por que.
-    if so["distribuicao"] == "ubuntu":
-        add("so.distribuicao", "ubuntu", so["distribuicao"], "conforme", None)
+    # O VALOR ESPERADO vem da baseline, nunca literal no codigo: trocar a distro
+    # ou a versao minima no baseline.yaml tem que mudar o veredito.
+    esp_distro = B["so.distribuicao"]["esperado"]
+    esp_so_ver = B["so.versao_minima"]["esperado"]
+    esp_kernel = B["kernel.versao_minima"]["esperado"]
+    if so["distribuicao"] == esp_distro:
+        add("so.distribuicao", esp_distro, so["distribuicao"], "conforme", None)
     elif so["distribuicao"]:
-        add("so.distribuicao", "ubuntu", so["distribuicao"], "desvio", None)
+        add("so.distribuicao", esp_distro, so["distribuicao"], "desvio", None)
     else:
-        add("so.distribuicao", "ubuntu", None, nv, None,
+        add("so.distribuicao", esp_distro, None, nv, None,
             "/etc/os-release não retornou ID= (arquivo ausente, sem permissão ou formato inesperado)")
     if so["versao"]:
-        add("so.versao_minima", "22.04", so["versao"], "conforme" if versao_ok(so["versao"], "22.04") else "desvio", None)
+        add("so.versao_minima", esp_so_ver, so["versao"],
+            "conforme" if versao_ok(so["versao"], esp_so_ver) else "desvio", None)
     else:
-        add("so.versao_minima", "22.04", None, nv, None, "dado não coletado")
+        add("so.versao_minima", esp_so_ver, None, nv, None, "dado não coletado")
     if inv["kernel"]["versao"]:
-        add("kernel.versao_minima", "6.5", inv["kernel"]["versao"], "conforme" if versao_ok(inv["kernel"]["versao"], "6.5") else "desvio", None)
+        add("kernel.versao_minima", esp_kernel, inv["kernel"]["versao"],
+            "conforme" if versao_ok(inv["kernel"]["versao"], esp_kernel) else "desvio", None)
     else:
-        add("kernel.versao_minima", "6.5", None, nv, None, "dado não coletado")
+        add("kernel.versao_minima", esp_kernel, None, nv, None, "dado não coletado")
     # ---- servicos: tres caminhos, e nenhum inventa "parado" ----
-    ESPERADOS = BASELINE["servicos.ativos"]["esperado"]
-    PROIBIDOS = ["telnet.socket", "rpcbind.socket"]
+    ESPERADOS = B["servicos.ativos"]["esperado"]
+    PROIBIDOS = B["servicos.proibidos"]["esperado"]
     proc = inv.get("processos") or {}
     PROC_DE = {"ssh": ["sshd", "ssh"], "containerd": ["containerd"],
                "node_exporter": ["node_exporter"], "chrony": ["chronyd", "chrony"]}
@@ -436,14 +509,14 @@ def conferir(inv: dict) -> list:
         add("swap.habilitado", False, inv["swap"]["habilitado"], "desvio" if inv["swap"]["habilitado"] else "conforme", None)
     portas_coletadas = bool(inv.get("portas_em_escuta"))
     publicas = sorted({p["porta"] for p in inv["portas_em_escuta"] if p["bind"] in ("0.0.0.0", "*", "[::]", "::")}) if portas_coletadas else []
-    permitidas = BASELINE["portas_em_escuta.publicas_permitidas"]["esperado"]
+    permitidas = B["portas_em_escuta.publicas_permitidas"]["esperado"]
     fora = [p for p in publicas if p not in permitidas]
     if portas_coletadas:
         add("portas_em_escuta.publicas_permitidas", permitidas, publicas, "desvio" if fora else "conforme", None)
     else:
         add("portas_em_escuta.publicas_permitidas", permitidas, None, nv, None, "ss/netstat não retornaram dados")
     internas = sorted({p["porta"] for p in inv["portas_em_escuta"] if p["bind"] not in ("0.0.0.0", "*", "[::]", "::")})
-    esperadas_int = BASELINE["portas_em_escuta.somente_rede_interna"]["esperado"]
+    esperadas_int = B["portas_em_escuta.somente_rede_interna"]["esperado"]
     expostas = [p for p in esperadas_int if p in publicas]
     # Mesma familia da vaia: sem `ss`/`netstat` nao ha lista de portas, e a regra
     # dava `conforme` (nenhuma porta esperada estava publica) quando na verdade
@@ -488,7 +561,7 @@ def conferir(inv: dict) -> list:
         add("ntp.sincronizado", True, ntp, "conforme" if ntp else "desvio", None,
             None if ntp else f"não sincronizado (fonte: {inv['ntp'].get('mecanismo') or 'desconhecida'})")
     for c in conf:
-        c["severidade"] = BASELINE[c["regra"]]["severidade"]
+        c["severidade"] = B[c["regra"]]["severidade"]
     return conf
 
 def resumo(conf):
@@ -499,8 +572,8 @@ def resumo(conf):
             r["por_severidade"][c["severidade"]] += 1
     return r
 
-def laudo_json(host: Host, inv: dict, hostname=None) -> dict:
-    conf = conferir(inv)
+def laudo_json(host: Host, inv: dict, hostname=None, baseline=None) -> dict:
+    conf = conferir(inv, baseline)
     agora = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return {"host": {"endereco": host.endereco, "hostname": hostname or inv.get("ident"), "coletado_em": agora}, "inventario": inv, "conformidade": conf, "resumo": resumo(conf)}
 
@@ -533,8 +606,28 @@ def main() -> int:
     ap.add_argument("--ssh-cmd", default="auto",
                     help="cliente SSH: auto (padrão) | ssh | dbclient | caminho completo")
     ap.add_argument("--saida", default=None, help="diretório para laudo .json e .md")
+    ap.add_argument("--baseline", default=None,
+                    help="arquivo baseline.yaml (padrão: o ao lado do metavm.py; "
+                         "sem ele, usa a baseline embutida de 11 regras)")
     args = ap.parse_args()
     chave = Path(args.chave)
+
+    # baseline: arquivo explicito > o que esta ao lado do script > embutida
+    caminho_base = None
+    if args.baseline:
+        caminho_base = Path(args.baseline)
+    else:
+        vizinho = Path(__file__).resolve().parent / "baseline.yaml"
+        if vizinho.exists():
+            caminho_base = vizinho
+    try:
+        if caminho_base is not None:
+            baseline = baseline_do_yaml(caminho_base)
+        else:
+            baseline = BASELINE_EMBUTIDA
+    except ErroBaseline as e:
+        print(f"erro de baseline: {e}", file=sys.stderr)
+        return 2
     if not chave.exists():
         print(f"erro de uso: chave não encontrada: {chave}", file=sys.stderr)
         return 2
@@ -557,7 +650,7 @@ def main() -> int:
         if k in ("so", "kernel", "servicos", "swap", "portas", "chaves",
                  "sshd", "sshd_arq", "ntp_td", "ntp_chrony", "ntp_ntpq")
     }
-    laudo = laudo_json(host, inventario, inv["ident"])
+    laudo = laudo_json(host, inventario, inv["ident"], baseline)
     if args.saida:
         d = Path(args.saida); d.mkdir(parents=True, exist_ok=True)
         (d / "laudo.json").write_text(json.dumps(laudo, indent=2, ensure_ascii=False), encoding="utf-8")
