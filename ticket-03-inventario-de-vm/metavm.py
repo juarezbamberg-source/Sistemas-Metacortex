@@ -280,7 +280,16 @@ def interpretar(inv: dict) -> dict:
             # sshd -T falhou por falta de privilégio — não é valor efetivo.
             root_motivo = "sshd -T indisponível; a diretiva existe no arquivo mas não foi possível confirmar o valor efetivo (exige privilégio)"
         elif not sshd_txt and comentadas:
-            root_motivo = "sshd -T indisponível e a única ocorrência de PermitRootLogin está comentada no sshd_config — não é configuração efetiva"
+            # O texto anterior dizia "a unica ocorrencia". O sshd_config do Ubuntu
+            # 24.04 tem DUAS linhas comentadas (42 e 90): o motivo mentia sobre o
+            # que foi visto. Agora conta de verdade.
+            n = len(comentadas)
+            if n == 1:
+                root_motivo = ("sshd -T indisponível e a única ocorrência de PermitRootLogin "
+                               "está comentada no sshd_config — não é configuração efetiva")
+            else:
+                root_motivo = (f"sshd -T indisponível e as {n} ocorrências de PermitRootLogin "
+                               f"estão comentadas no sshd_config — nenhuma é configuração efetiva")
         else:
             root_motivo = "sshd -T não informou PermitRootLogin e o sshd_config não define a diretiva"
     # --- ntp: cada fonte diz o que viu; sem fonte, nao se decide ---
